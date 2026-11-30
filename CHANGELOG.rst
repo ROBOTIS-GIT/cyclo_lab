@@ -2,6 +2,11 @@
 Changelog for package cyclo_lab
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+3.2.1 (2026-11-30)
+------------------
+* Updated the BlinkMimic submodule pointer to include CUDA graph warmup stream reuse.
+* Contributors: Kiwoong Park
+
 3.2.0 (2026-11-25)
 ------------------
 * Added native SuperMimic and BlinkMimic motion tracking with training, checkpoint resume,
