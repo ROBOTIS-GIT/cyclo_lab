@@ -34,7 +34,10 @@ class IsaacMotionLib(MotionLib):
         self.root_w_local = (inverse @ self.root_w[..., None]).squeeze(-1)
         frames = torch.arange(len(self.q), device=self.q.device)
         self.clip_end = reference.motion_ends - 1
+        self.clip_start = torch.cat((reference.motion_ends.new_zeros(1), reference.motion_ends[:-1]))
+        self.clip_len = reference.motion_ends - self.clip_start
         self.names = [str(i) for i in range(len(self.clip_end))]
         self.clip_id = torch.bucketize(frames, reference.motion_ends, right=True)
         p, q, v, w = reference.body_state(frames)
         self.body_p, self.body_R, self.body_v, self.body_w = p, quat_to_mat(q), v, w
+        self.body_cached = True
