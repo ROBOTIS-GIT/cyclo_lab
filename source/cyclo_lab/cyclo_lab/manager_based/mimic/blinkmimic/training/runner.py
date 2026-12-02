@@ -191,11 +191,13 @@ class IsaacBlinkMimicRunner:
         self._collect_obs = self.mdp.obs
         self._collect_goal = self.motion.goal
         self._collect_action = self.actor.forward
+        self._collect_reward = self.mdp.reward
         self._wm_norm_data = self._world_model_norm_data
         if compile_kernels:
             self._collect_obs = torch.compile(self._collect_obs)
             self._collect_goal = torch.compile(self._collect_goal)
             self._collect_action = torch.compile(self._collect_action)
+            self._collect_reward = torch.compile(self._collect_reward)
             self._wm_norm_data = torch.compile(self._wm_norm_data)
 
     def _world_model_norm_data(self, state, after, action, previous, xi):
@@ -260,7 +262,7 @@ class IsaacBlinkMimicRunner:
             after = self.state(after)
             if self.sampler is not None:
                 next_frame = (f + 1).minimum(self.motion.clip_end[self.motion.clip_id[f]])
-                reward = self.mdp.reward(after, next_frame, action, self.previous)
+                reward = self._collect_reward(after, next_frame, action, self.previous)
                 self.sampler.record(f, reward, term, done, self.steps)
             self.mean_step_reward = reward.mean() / 0.1
             if done.any():
