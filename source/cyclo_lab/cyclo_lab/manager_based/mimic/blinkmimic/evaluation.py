@@ -45,34 +45,50 @@ def evaluate(runner, *, tiles=False, selection=None):
     if selection is not None:
         segments = [segments[index] for index in selection]
 
+    if not segments:
+        return []
     envs = runner.bridge.env.num_envs
-    records = []
-    for i in range(0, len(segments), envs):
-        chunk = segments[i : i + envs]
-        starts = [s for _, s, _ in chunk]
-        command.playback_frames = torch.tensor(
-            starts + [starts[-1]] * (envs - len(chunk)), device=runner.device
-        )
+    starts = torch.tensor([start for _, start, _ in segments], device=runner.device)
+    stops = torch.tensor([stop for _, _, stop in segments], device=runner.device)
+    failures = torch.full_like(stops, -1)
+    assigned = torch.full((envs,), -1, dtype=torch.long, device=runner.device)
+    next_segment = 0
+    runner.history = None
+    runner.steps.zero_()
+    runner.previous.zero_()
+
+    def assign(env_ids):
+        nonlocal next_segment
+        count = min(len(env_ids), len(segments) - next_segment)
+        if count == 0:
+            return
+        env_ids = env_ids[:count]
+        indices = torch.arange(next_segment, next_segment + count, device=runner.device)
+        command.playback_frames = runner.bridge.frame_ids()
+        command.playback_frames[env_ids] = starts[indices]
         try:
-            runner.env.reset()
+            runner.bridge.env.reset(env_ids=env_ids)
         finally:
             command.playback_frames = None
-        runner.history = None
-        runner.steps.zero_()
-        runner.previous.zero_()
-        stops = torch.tensor([stop for _, _, stop in chunk], device=runner.device)
-        active = torch.ones_like(stops, dtype=torch.bool)
-        failures = torch.full_like(stops, -1)
-        for _ in range(max(stop - start for _, start, stop in chunk)):
-            frames = runner.bridge.frame_ids()[: len(chunk)]
-            terminated, done = runner.step(False)
-            failures = torch.where(active & terminated[: len(chunk)], frames, failures)
-            active &= ~done[: len(chunk)] & (frames + 1 < stops)
-            if not active.any():
-                break
-        for (clip, start, end), failure in zip(chunk, failures.tolist(), strict=True):
-            records.append(dict(clip=clip, start=start, end=end, failure_frame=failure))
-    return records
+        # step() rebuilds history only for rows whose step counter is zero.
+        runner.steps[env_ids] = 0
+        runner.previous[env_ids] = 0
+        assigned[env_ids] = indices
+        next_segment += count
+
+    assign(torch.arange(envs, device=runner.device))
+    while (assigned >= 0).any():
+        frames = runner.bridge.frame_ids()
+        terminated, done = runner.step(False)
+        finished = (assigned >= 0) & (done | (frames + 1 >= stops[assigned.clamp_min(0)]))
+        env_ids = finished.nonzero(as_tuple=False).flatten()
+        failures[assigned[env_ids]] = torch.where(terminated[env_ids], frames[env_ids], -1)
+        assigned[env_ids] = -1
+        assign(env_ids)
+    return [
+        dict(clip=clip, start=start, end=end, failure_frame=failure)
+        for (clip, start, end), failure in zip(segments, failures.tolist(), strict=True)
+    ]
 
 
 def write_evaluation_report(runner, checkpoint, probe_report=None, *, selection_path=None):
