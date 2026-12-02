@@ -16,13 +16,24 @@
 
 """BlinkMimic settings and evaluation for an Isaac tracking run."""
 
-from .evaluation import run_training_probe_if_due as training_probe, write_evaluation_report as evaluate
+from .evaluation import probe_world_count, run_training_probe_if_due as training_probe, write_evaluation_report as evaluate
 from .training.runner import BlinkCfg, IsaacBlinkMimicRunner as Runner
 
 __all__ = ["Runner", "restore_config", "configure_learner", "configure_environment", "training_probe", "evaluate"]
 
 
-def configure_environment(cfg, action, args):
+def configure_environment(cfg, action, args, settings=None):
+    cfg.probe_num_envs = 0
+    if (action == "train" and settings is not None and settings.eprobe_every > 0
+            and cfg.events.physics_material is not None):
+        reference = cfg.commands.reference_trajectory
+        cfg.probe_num_envs = probe_world_count(
+            (reference.trajectory_file, *reference.additional_motions), settings.eprobe_max
+        )
+        cfg.scene.num_envs += cfg.probe_num_envs
+        if cfg.terminations.time_out is not None:
+            from .training.probe import training_time_out
+            cfg.terminations.time_out.func = training_time_out
     if action != "train" and cfg.events.physics_material:
         cfg.events.physics_material.params["evaluation"] = True
         cfg.events.joint_home_offset_noise = None

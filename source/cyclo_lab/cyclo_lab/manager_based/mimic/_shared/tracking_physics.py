@@ -70,10 +70,11 @@ def initialize_dynamics(env, env_ids, feet_only, evaluation=False):
     friction = torch.ones_like(nominal[:, :1]).contiguous()
     extent = nominal.new_tensor([0.025, 0.05, 0.05])
     if not evaluation:
-        friction.uniform_(0.3, 1.2)
-        poses[:, torso, :3] += torch.empty_like(nominal).uniform_(-1, 1) * extent
+        count = env.num_envs - getattr(env.cfg, "probe_num_envs", 0)
+        friction[:count].uniform_(0.3, 1.2)
+        poses[:count, torso, :3] += torch.empty_like(nominal[:count]).uniform_(-1, 1) * extent
         robot.set_coms_index(
-            coms=poses, env_ids=torch.arange(env.num_envs, device=env.device, dtype=torch.int32)
+            coms=poses[:count], env_ids=torch.arange(count, device=env.device, dtype=torch.int32)
         )
     write_friction(env, robot, friction, feet_only)
     actual = robot.data.body_com_pos_b.torch[:, torso].clone()
@@ -90,6 +91,10 @@ def initialize_dynamics(env, env_ids, feet_only, evaluation=False):
 def sample_encoder_bias(env, env_ids):
     if env_ids is None:
         env_ids = slice(None)
+    if getattr(env.cfg, "probe_num_envs", 0):
+        if isinstance(env_ids, slice):
+            env_ids = torch.arange(env.num_envs, device=env.device)[env_ids]
+        env_ids = env_ids[env_ids < env.num_envs - env.cfg.probe_num_envs]
     bias = torch.empty_like(env.encoder_bias[env_ids]).uniform_(-0.01, 0.01)
     env.encoder_bias[env_ids] = bias
     env.action_manager.get_term("joint_pos")._offset[env_ids] = env.nominal_action_offset[env_ids] - bias

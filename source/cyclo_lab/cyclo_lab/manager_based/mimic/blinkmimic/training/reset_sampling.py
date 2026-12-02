@@ -24,7 +24,7 @@ from ..core.sampling_bins import episode_return, probe_distribution, record_prob
 class BlinkResetSampler:
     """One-second clip-local bins, with low-return and recent-failure resets."""
 
-    def __init__(self, env, command, gamma):
+    def __init__(self, env, command, gamma, *, num_envs=None):
         self.gamma = gamma
         self.device = env.device
         ends = command.motion_ends
@@ -42,8 +42,8 @@ class BlinkResetSampler:
         self.failures = torch.zeros_like(self.returns)
         self.effort = torch.full_like(self.returns, 1 / len(idx))
         self.probe_failures = torch.zeros_like(self.returns)
-        self.start_bin = self.starts.new_zeros(env.num_envs)
-        self.discounted = self.returns.new_zeros(env.num_envs)
+        self.start_bin = self.starts.new_zeros(env.num_envs if num_envs is None else num_envs)
+        self.discounted = self.returns.new_zeros(env.num_envs if num_envs is None else num_envs)
         self.total = torch.zeros_like(self.discounted)
 
     def statistics(self):

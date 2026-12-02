@@ -224,7 +224,7 @@ def main(action, task, argv, *, family):
     settings = resolve_learner(
         settings, args, bundle, experiment, overrides=overrides, training=action == "train"
     )
-    experiment.configure_environment(cfg, action, args)
+    experiment.configure_environment(cfg, action, args, settings)
     validate_native_cfg(cfg)
 
     args.task = task

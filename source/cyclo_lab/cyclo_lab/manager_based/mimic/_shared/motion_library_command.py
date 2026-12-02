@@ -59,6 +59,13 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
         if getattr(self, "playback_frames", None) is not None:
             self.frame_ids[env_ids] = self.playback_frames[env_ids]
             return
+        probe_count = getattr(self._env.cfg, "probe_num_envs", 0)
+        if probe_count:
+            training_count = self.num_envs - probe_count
+            self.frame_ids[env_ids[env_ids >= training_count]] = 0
+            env_ids = env_ids[env_ids < training_count]
+            if len(env_ids) == 0:
+                return
         if not self.cfg.start_from_zero and getattr(self, "sampler", None) is not None:
             self.frame_ids[env_ids] = self.sampler.sample(env_ids)
             return
@@ -214,6 +221,17 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
             env_ids = torch.arange(self.num_envs, device=self.device)[env_ids]
         if len(env_ids) == 0:
             return
+        probe_count = getattr(self._env.cfg, "probe_num_envs", 0)
+        if probe_count:
+            training_count = self.num_envs - probe_count
+            self._reset_reference(env_ids[env_ids < training_count], randomize=True)
+            self._reset_reference(env_ids[env_ids >= training_count], randomize=False)
+        else:
+            self._reset_reference(env_ids, randomize=True)
+
+    def _reset_reference(self, env_ids, *, randomize):
+        if len(env_ids) == 0:
+            return
         self.resample_counts[env_ids] += 1
         self._sample_start_frames(env_ids)
         if getattr(self.cfg, "clip_timeout", False):
@@ -223,21 +241,22 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
         root_pos = self.body_pos_w[env_ids, 0].clone()
         root_ori = self.body_quat_w[env_ids, 0].clone()
         root_vel = torch.cat([self.body_lin_vel_w[env_ids, 0], self.body_ang_vel_w[env_ids, 0]], -1)
-        keys = ("x", "y", "z", "roll", "pitch", "yaw")
-        ranges = torch.tensor(
-            [self.cfg.reset_pose_noise.get(k, (0.0, 0.0)) for k in keys],
-            device=self.device,
-        )
-        noise = sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=self.device)
-        root_pos += noise[:, :3]
-        root_ori = quat_mul(quat_from_euler_xyz(noise[:, 3], noise[:, 4], noise[:, 5]), root_ori)
-        ranges = torch.tensor(
-            [self.cfg.reset_velocity_noise.get(k, (0.0, 0.0)) for k in keys],
-            device=self.device,
-        )
-        root_vel += sample_uniform(ranges[:, 0], ranges[:, 1], root_vel.shape, device=self.device)
         joint_pos = self.joint_pos[env_ids].clone()
-        joint_pos += sample_uniform(*self.cfg.reset_joint_position_noise, joint_pos.shape, joint_pos.device)
+        if randomize:
+            keys = ("x", "y", "z", "roll", "pitch", "yaw")
+            ranges = torch.tensor(
+                [self.cfg.reset_pose_noise.get(k, (0.0, 0.0)) for k in keys],
+                device=self.device,
+            )
+            noise = sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=self.device)
+            root_pos += noise[:, :3]
+            root_ori = quat_mul(quat_from_euler_xyz(noise[:, 3], noise[:, 4], noise[:, 5]), root_ori)
+            ranges = torch.tensor(
+                [self.cfg.reset_velocity_noise.get(k, (0.0, 0.0)) for k in keys],
+                device=self.device,
+            )
+            root_vel += sample_uniform(ranges[:, 0], ranges[:, 1], root_vel.shape, device=self.device)
+            joint_pos += sample_uniform(*self.cfg.reset_joint_position_noise, joint_pos.shape, joint_pos.device)
         use_hard_limits = getattr(self.cfg, "clip_timeout", False) and not self.cfg.targets_next_frame
         limits = (
             self.robot.data.default_joint_pos_limits if use_hard_limits else self.robot.data.soft_joint_pos_limits

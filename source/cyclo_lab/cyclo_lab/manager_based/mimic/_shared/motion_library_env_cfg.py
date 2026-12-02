@@ -122,6 +122,7 @@ class MotionLibraryTerminationsCfg:
 
 @configclass
 class K1MotionLibraryEnvCfg(ManagerBasedRLEnvCfg):
+    probe_num_envs: int = 0  # Trailing worlds reserved for BlinkMimic evaluation.
     scene: MySceneCfg = MySceneCfg(num_envs=4096, env_spacing=2.5)
     observations: MotionLibraryObservationsCfg = MotionLibraryObservationsCfg()
     actions: ActionsCfg = ActionsCfg()
