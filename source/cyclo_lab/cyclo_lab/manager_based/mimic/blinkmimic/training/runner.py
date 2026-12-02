@@ -24,6 +24,7 @@ import torch
 
 from cyclo_lab.utils.episode_metrics import EpisodeMetrics
 from .. import export
+from ..core import networks, rotations
 from cyclo_lab.manager_based.mimic._shared.motion_bridge import IsaacMotionBridge
 from ..core.buffer import ReplayBuffer
 from ..core.kinematics import Kinematics
@@ -31,14 +32,19 @@ from ..core.mirror import Mirror
 from ..core.motion import GOAL_Q_OFFSET
 from ..core.optim import MuonAdam
 from ..core.mdp import MDP, RewardCfg, flatten_state, inv_dim
-from ..core.networks import Critic, Policy, WorldModel
+from ..core.networks import Critic, Policy, RunningNorm, WorldModel
 from ..core.learner import PolicyLearner, PolicyUpdateCfg, WorldModelLearner
 from ..reference.motion import IsaacMotionLib
 from ..core.rotations import quat_to_mat
+from .acceleration import Graphed, prepare_optimizer_for_graph
 
 
 @dataclass
 class BlinkCfg:
+    compile_kernels: bool = True
+    cuda_graph: bool = True
+    amp: str = "bf16"
+    fused_rot: bool = True
     log_every: int = 50
     hist: int = 10
     goal_frames: int = 10
@@ -78,6 +84,19 @@ class IsaacBlinkMimicRunner:
         self.cfg, self.env = cfg, env
         self.bridge = bridge = IsaacMotionBridge(env)
         self.device = bridge.device
+        is_cuda = torch.device(self.device).type == "cuda"
+        compile_kernels = cfg.compile_kernels and is_cuda
+        self.cuda_graph = cfg.cuda_graph and is_cuda
+        # Match native train.py: autocast MLPs only; state integration, FK and
+        # rewards retain FP32. ELEMENTWISE lets compile fuse small rotations.
+        networks.AMP_DTYPE = torch.bfloat16 if is_cuda and cfg.amp == "bf16" else None
+        rotations.ELEMENTWISE = cfg.fused_rot
+        if is_cuda:
+            torch.backends.cuda.matmul.allow_tf32 = True
+            torch.backends.cudnn.allow_tf32 = True
+        # Native train.py sets this separately from PolicyUpdateCfg.no_sync.
+        # Running statistics must not read CUDA scalars on the host during capture.
+        RunningNorm.no_sync = self.cuda_graph
         self.metrics = EpisodeMetrics(bridge.env.num_envs, self.device, reward_scale=0.1)
         self.motion = IsaacMotionLib(bridge)
         self.sampler = None
@@ -143,6 +162,7 @@ class IsaacBlinkMimicRunner:
             self.dynamics, self.optimizers["dynamics"], self.normalized_context,
             num_joints=joints, window=cfg.wm_window, batch_size=cfg.wm_batch,
             mirror=self.mirror, mirror_fraction=0.5,
+            compile_kernels=compile_kernels,
         )
         self.policy_learner = PolicyLearner(
             PolicyUpdateCfg(
@@ -150,15 +170,41 @@ class IsaacBlinkMimicRunner:
                 pi_batch=cfg.pi_batch, gamma=cfg.gamma, lam=cfg.lam, contact_reward=cfg.contact_reward,
                 critic_epochs=cfg.critic_epochs, critic_minibatches=cfg.critic_minibatches,
                 pi_clip_value=0.1, pi_ema=cfg.pi_ema,
+                no_sync=self.cuda_graph, cuda_graph=self.cuda_graph,
             ),
             self.actor, self.critic, self.dynamics, self.optimizers["actor"], self.optimizers["critic"],
             self.mdp, self.motion, self.normalized_context, average=self.average,
-            bounded_starts=True, keep_partial_minibatches=True, check_finite=True,
+            bounded_starts=True, keep_partial_minibatches=True, check_finite=not self.cuda_graph,
+            compile_kernels=compile_kernels, compile_bootstrap=compile_kernels,
+            compile_critic=compile_kernels,
         )
+        self._wm_update = self._update_world_model
+        self._policy_update = lambda: self.policy_learner.update(self.buffer)
+        self._updates_ready = False
         self.steps = torch.zeros(bridge.env.num_envs, device=self.device, dtype=torch.int32)
         self.previous = torch.zeros_like(bridge.robot.data.joint_pos.torch)
         self.history = None
         self.iteration = 0
+        # Compile collection tensors separately from simulator stepping, resets,
+        # and variable-size filtering. Keep the modules unchanged for checkpoints
+        # and export; playback continues to use the eager EMA policy.
+        self._collect_obs = self.mdp.obs
+        self._collect_goal = self.motion.goal
+        self._collect_action = self.actor.forward
+        self._wm_norm_data = self._world_model_norm_data
+        if compile_kernels:
+            self._collect_obs = torch.compile(self._collect_obs)
+            self._collect_goal = torch.compile(self._collect_goal)
+            self._collect_action = torch.compile(self._collect_action)
+            self._wm_norm_data = torch.compile(self._wm_norm_data)
+
+    def _world_model_norm_data(self, state, after, action, previous, xi):
+        wm = self.dynamics
+        return (
+            wm.inputs(state, action, previous, self.normalized_context(xi)),
+            wm.targets(state, after),
+            wm.increments(state, after),
+        )
 
     def normalized_context(self, raw):
         if not hasattr(self.bridge.env, "encoder_bias"):
@@ -184,7 +230,8 @@ class IsaacBlinkMimicRunner:
         env = self.bridge.env
         if hasattr(env, "encoder_bias"):
             self.xi = torch.cat((env.tracking_friction, -env.encoder_bias, env.tracking_com_delta), -1)
-        observation = self.mdp.obs(state, self.previous, self.xi, f)
+        observe = self._collect_obs if training else self.mdp.obs
+        observation = observe(state, self.previous, self.xi, f)
         if training:
             observation = self.mdp.add_noise(observation)
         initial = observation[:, None].expand(-1, self.cfg.hist, -1)
@@ -193,11 +240,12 @@ class IsaacBlinkMimicRunner:
         else:
             shifted = torch.cat((self.history[:, 1:], observation[:, None]), dim=1)
             self.history = torch.where(self.steps[:, None, None] == 0, initial, shifted)
-        goal = self.motion.goal(f, self.cfg.goal_frames)
+        make_goal = self._collect_goal if training else self.motion.goal
+        goal = make_goal(f, self.cfg.goal_frames)
         if training:
             self.actor.obs_norm.update(observation)
             self.actor.goal_norm.update(goal)
-        policy = self.actor if training else self.average.module
+        policy = self._collect_action if training else self.average.module
         action = policy(self.history, goal)
         if training:
             action = (action + torch.randn_like(action) * self.cfg.action_noise).clamp(-20, 20)
@@ -222,11 +270,12 @@ class IsaacBlinkMimicRunner:
             wm = self.dynamics
             valid = (~done | captured) & torch.isfinite(flatten_state(after)).all(-1)
             if valid.any():
-                wm.in_norm.update(
-                    wm.inputs(state, action, self.previous, self.normalized_context(self.xi))[valid]
+                wm_in, wm_out, wm_inc = self._wm_norm_data(
+                    state, after, action, self.previous, self.xi
                 )
-                wm.out_norm.update(wm.targets(state, after)[valid])
-                wm.inc_norm.update(wm.increments(state, after)[valid])
+                wm.in_norm.update(wm_in[valid])
+                wm.out_norm.update(wm_out[valid])
+                wm.inc_norm.update(wm_inc[valid])
             self.buffer.add(
                 dict(
                     s=flatten_state(state),
@@ -310,6 +359,17 @@ class IsaacBlinkMimicRunner:
         return logs | self.update()
 
     def update(self):
+        if not self._updates_ready:
+            if self.cuda_graph:
+                # Prepare after checkpoint restoration, before the first update.
+                for optimizer in self.optimizers.values():
+                    prepare_optimizer_for_graph(optimizer, self.device)
+                self.buffer.use_device_ptr(device_size=True)
+                self._wm_update = Graphed(self._wm_update, lambda: True)
+                self._policy_update = Graphed(
+                    self._policy_update, lambda: int(self.average.n_averaged) > 0
+                )
+            self._updates_ready = True
         if self.decay_start is None and (
             self.iteration >= 1400 or getattr(self, "recent_tracking", 0) >= 0.75
         ):
@@ -320,17 +380,24 @@ class IsaacBlinkMimicRunner:
         lr = self.cfg.lr * (0.03 + 0.97 * (1 + math.cos(math.pi * min(self.iteration / 250000, 1.0))) / 2)
         for name, optimizer in self.optimizers.items():
             for group in optimizer.param_groups:
-                group["lr"] = lr * (4 - 3 * progress if name == "actor" else 1)
-        # Collectors without terminal observations cannot train on the reset transition.
+                value = lr * (4 - 3 * progress if name == "actor" else 1)
+                if torch.is_tensor(group["lr"]):
+                    group["lr"].fill_(value)
+                else:
+                    group["lr"] = value
         wm_start = time.perf_counter()
         world_results = [
-            self.wm_learner.update(self.buffer, exclude_cuts=self.sampler is None, check_finite=True)
+            self._wm_update()
             for _ in range(self.cfg.wm_batches)
         ]
         wm_loss, wm_error = torch.stack([torch.stack(result) for result in world_results]).mean(0).tolist()
         wm_time = time.perf_counter() - wm_start
         policy_start = time.perf_counter()
-        policy_loss, value_loss, reward, grad_norm, survival = self.policy_learner.update(self.buffer)
+        averaged = int(self.average.n_averaged)
+        policy_loss, value_loss, reward, grad_norm, survival = self._policy_update()
+        # The captured native EMA updates tensors; its host counter stays outside the graph.
+        if self.cuda_graph and int(self.average.n_averaged) == averaged:
+            self.average.n_averaged.add_(1)
         self.iteration += 1
         logs = {
             "Loss/world_model": wm_loss,
@@ -342,10 +409,16 @@ class IsaacBlinkMimicRunner:
             "BlinkMimic/imagined_reward": reward.item(),
             "BlinkMimic/imagined_survival": survival.item(),
             "Loss/learning_rate": lr,
-            "Loss/policy_learning_rate": self.optimizers["actor"].param_groups[0]["lr"],
-            "Policy/learning_rate_multiplier": self.optimizers["actor"].param_groups[0]["lr"] / lr,
+            "Loss/policy_learning_rate": lr * (4 - 3 * progress),
+            "Policy/learning_rate_multiplier": 4 - 3 * progress,
         }
         logs["Perf/world_model_learning_time"] = wm_time
         logs["Perf/policy_learning_time"] = time.perf_counter() - policy_start
         logs["Perf/learning_time"] = wm_time + logs["Perf/policy_learning_time"]
         return logs
+
+    def _update_world_model(self):
+        # Collectors without terminal observations cannot train on the reset transition.
+        return self.wm_learner.update(
+            self.buffer, exclude_cuts=self.sampler is None, check_finite=not self.cuda_graph
+        )
