@@ -22,20 +22,28 @@ import json
 import torch
 
 from .. import REPO_ROOT
+from .core.sampling_bins import ProbeCycle
 
 
-@torch.no_grad()
-def evaluate(runner, *, tiles=False):
-    command = runner.bridge.env.command_manager.get_term("reference_trajectory")
-    ends = command.motion_ends.tolist()
+def evaluation_segments(ends, *, tiles=False, lead=0):
+    """Stable clip order shared by the parent probe selector and evaluation child."""
     segments = []
-    lead = int(torch.randint(200, 451, ()).item()) if tiles else 0
     begin = 0
     for index, end in enumerate(ends):
         stride = 300 if tiles else end - begin
         for start in range(begin, end - 1, stride):
             segments.append((index, max(begin, start - lead), min(end - 1, start + stride)))
         begin = end
+    return segments
+
+
+@torch.no_grad()
+def evaluate(runner, *, tiles=False, selection=None):
+    command = runner.bridge.env.command_manager.get_term("reference_trajectory")
+    lead = int(torch.randint(200, 451, ()).item()) if tiles else 0
+    segments = evaluation_segments(command.motion_ends.tolist(), tiles=tiles, lead=lead)
+    if selection is not None:
+        segments = [segments[index] for index in selection]
 
     envs = runner.bridge.env.num_envs
     records = []
@@ -67,12 +75,13 @@ def evaluate(runner, *, tiles=False):
     return records
 
 
-def write_evaluation_report(runner, checkpoint, probe_report=None):
+def write_evaluation_report(runner, checkpoint, probe_report=None, *, selection_path=None):
     report = probe_report or (
         checkpoint.parent / "evaluation" / f"{datetime.now():%Y%m%dT%H%M%S%f}" / "clips.json"
     )
     report.parent.mkdir(parents=True, exist_ok=True)
-    report.write_text(json.dumps(evaluate(runner, tiles=bool(probe_report)), indent=2))
+    selection = json.loads(selection_path.read_text()) if selection_path else None
+    report.write_text(json.dumps(evaluate(runner, tiles=bool(probe_report), selection=selection), indent=2))
     print(f"[INFO] Wrote evaluation to {report}", flush=True)
 
 
@@ -96,6 +105,22 @@ def run_training_probe(runner, task, checkpoint, backend, directory, motions):
     directory.mkdir(parents=True, exist_ok=False)
     report = directory / "segments.json"
     script = REPO_ROOT / "scripts/reinforcement_learning/play.py"
+    options = []
+    fraction = 1.0
+    if runner.cfg.no_body_cache:
+        options.append("agent.no_body_cache=true")
+    if runner.cfg.eprobe_max:
+        total = len(evaluation_segments((runner.motion.clip_end + 1).tolist(), tiles=True))
+        if runner.cfg.eprobe_max < total:
+            if runner.probe_cycle is None:
+                runner.probe_cycle = ProbeCycle(
+                    total, runner.cfg.eprobe_max, "cpu", torch.initial_seed() + runner.iteration
+                )
+            indices, count = runner.probe_cycle.next()
+            selection = directory / "selection.json"
+            selection.write_text(json.dumps(indices[:count].tolist()))
+            options.extend(["--probe-selection", str(selection.resolve())])
+            fraction = count / total
     with (directory / "console.log").open("w") as log:
         subprocess.run(
             [
@@ -111,6 +136,7 @@ def run_training_probe(runner, task, checkpoint, backend, directory, motions):
                 str(min(32, runner.bridge.env.num_envs)),
                 "--probe-report",
                 str(report.resolve()),
+                *options,
                 # Probe failure frames index the training library in this order.
                 "--motion-file",
                 *map(str, motions),
@@ -120,4 +146,8 @@ def run_training_probe(runner, task, checkpoint, backend, directory, motions):
             check=True,
         )
     failures = [row["failure_frame"] for row in json.loads(report.read_text()) if row["failure_frame"] >= 0]
-    runner.sampler.record_probe(failures)
+    if fraction == 1.0:
+        runner.sampler.record_probe(failures)
+    else:
+        # Preserve the original total decay per cycle; policy snapshots may differ.
+        runner.sampler.record_probe(failures, cycle_fraction=fraction)

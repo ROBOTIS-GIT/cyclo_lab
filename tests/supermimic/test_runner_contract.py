@@ -245,3 +245,34 @@ def test_blink_skips_nonfinite_actor_gradient_without_advancing_adam():
     for key, value in adam_before.items():
         assert torch.equal(optimizer.state[actor.weight][key], value)
     assert learner._update_actor(actor.weight.sum()).isfinite()
+
+
+def test_blinkmimic_optional_cache_preserves_reference_rewards_and_gradients():
+    from cyclo_lab.manager_based.mimic._shared.motion_bridge import IsaacMotionBridge
+    from cyclo_lab.manager_based.mimic.blinkmimic.reference.motion import IsaacMotionLib
+    from cyclo_lab.manager_based.mimic.blinkmimic.core.kinematics import Kinematics
+    from cyclo_lab.manager_based.mimic.blinkmimic.core.mdp import MDP
+
+    bridge = IsaacMotionBridge(UnitEnv())
+    cached = IsaacMotionLib(bridge)
+    uncached = IsaacMotionLib(bridge, cache_bodies=False)
+    assert cached.body_cached and not uncached.body_cached
+    assert not any(hasattr(uncached, n) for n in ("body_p", "body_R", "body_v", "body_w"))
+    frames = torch.tensor([0, 21, 299, 21])
+    torch.testing.assert_close(cached.body_state(frames), uncached.body_state(frames))
+    feet = [bridge.fk.body_names.index(side + "_ankle_roll_link") for side in ("left", "right")]
+    uncached.fk_chunk = 83  # Exercise multiple chunks including a partial final chunk.
+    for motion in (cached, uncached):
+        motion.set_ref_contact(feet)
+    torch.testing.assert_close(cached.ref_contact, uncached.ref_contact)
+    results = []
+    for motion in (cached, uncached):
+        mdp = MDP(Kinematics(bridge), motion, torch.zeros(23), 27)
+        mdp.feet = feet
+        state = tuple(x.clone().requires_grad_() for x in motion.ref_state(frames))
+        action = torch.zeros(4, 23)
+        reward = mdp.reward(state, frames, action, action, w_contact=0.25)
+        features = mdp.critic_features(state, frames, torch.zeros(4, 27))
+        grads = torch.autograd.grad(reward.sum() + features.sum(), state)
+        results.append((reward, features, grads))
+    torch.testing.assert_close(results[0], results[1])

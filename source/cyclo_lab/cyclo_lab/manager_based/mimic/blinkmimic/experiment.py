@@ -39,6 +39,8 @@ def restore_config(saved):
 
 
 def configure_learner(settings, args, bundle):
+    if settings.eprobe_max < 0:
+        raise ValueError("agent.eprobe_max must be nonnegative (0: no limit)")
     if settings.amp not in ("none", "bf16"):
         raise ValueError("agent.amp must be 'none' or 'bf16'")
     for name in ("pi_opt", "wm_opt"):

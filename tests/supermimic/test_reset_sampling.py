@@ -65,3 +65,11 @@ def test_sampler_mode_change_resets_statistics():
     with pytest.warns(UserWarning, match="Sampler mode"):
         MotionLibraryCommand.restore_sampling(target, saved)
     assert not target.sampler.returns.any()
+
+
+def test_partial_probe_decay_matches_one_full_cycle():
+    sampler = command([("a", 301)]).sampler
+    sampler.probe_failures.fill_(10)
+    for fraction in (0.4, 0.4, 0.2):
+        sampler.record_probe([], cycle_fraction=fraction)
+    torch.testing.assert_close(sampler.probe_failures, torch.full_like(sampler.probe_failures, 7))

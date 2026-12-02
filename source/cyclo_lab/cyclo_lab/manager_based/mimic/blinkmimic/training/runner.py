@@ -78,6 +78,8 @@ class BlinkCfg:
     warmup_steps: int = 64
     eprobe_start: int = 1000
     eprobe_every: int = 125
+    eprobe_max: int = 0  # 0: evaluate every tile; otherwise cycle through partial sweeps.
+    no_body_cache: bool = False
     wm_window: int = 8
     horizon: int = 32
     enc_hidden: tuple = (2048, 1024, 512, 256)
@@ -122,7 +124,8 @@ class IsaacBlinkMimicRunner:
         # Running statistics must not read CUDA scalars on the host during capture.
         RunningNorm.no_sync = self.cuda_graph
         self.metrics = EpisodeMetrics(bridge.env.num_envs, self.device, reward_scale=0.1)
-        self.motion = IsaacMotionLib(bridge)
+        self.motion = IsaacMotionLib(bridge, cache_bodies=not cfg.no_body_cache)
+        self.probe_cycle = None  # Resume keeps failure statistics, but starts a fresh cycle.
         self.sampler = None
         if hasattr(bridge.env, "encoder_bias"):
             from .reset_sampling import BlinkResetSampler

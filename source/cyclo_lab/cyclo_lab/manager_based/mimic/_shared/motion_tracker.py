@@ -58,6 +58,7 @@ def parse_cli(action, argv, *, family="supermimic"):
         "--evaluate", action="store_true", help="Evaluate each BlinkMimic clip from its first frame"
     )
     parser.add_argument("--probe-report", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--probe-selection", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--eager", action="store_true", default=None)
     parser.add_argument("--headless", action="store_true")
     add_launcher_args(parser)
@@ -73,6 +74,8 @@ def parse_cli(action, argv, *, family="supermimic"):
     if any(value.startswith("--") for value in overrides):
         parser.error("Unknown option; use agent.<setting>=<value> for learner settings")
     args.resume = args.resume == "true"
+    if args.probe_selection and (action != "play" or not args.probe_report or family != "blinkmimic"):
+        parser.error("--probe-selection requires BlinkMimic play with --probe-report")
     if (args.run_pattern or args.checkpoint_pattern) and (args.checkpoint or args.world_model_checkpoint):
         parser.error("Pass a checkpoint path or run/checkpoint patterns")
     if action == "train" and (args.run_pattern or args.checkpoint_pattern) and not args.resume:
@@ -127,6 +130,10 @@ def resolve_learner(settings, args, bundle, experiment, *, overrides=(), trainin
         saved = experiment.restore_config(bundle["cfg"])
         if training and hasattr(settings, "wm_structured"):
             saved.wm_structured = settings.wm_structured
+        # Resource limits belong to the current execution, including playback.
+        for name in ("no_body_cache", "eprobe_max"):
+            if hasattr(settings, name):
+                setattr(saved, name, getattr(settings, name))
         # resolve_task_config already parsed these values. Keep explicit agent
         # overrides, including values equal to the current task's defaults.
         for path in explicit:
@@ -178,7 +185,8 @@ def run_playback(runner, args, path, motions, experiment):
     if not args.probe_report:
         export_actors(runner, args.output or path.parent / "exported", encoders=runner.active_encoders)
     if args.probe_report or args.evaluate:
-        experiment.evaluate(runner, path, args.probe_report)
+        options = {"selection_path": args.probe_selection} if args.probe_selection else {}
+        experiment.evaluate(runner, path, args.probe_report, **options)
         return
     play(runner, args, encoder or runner.active_encoders[0], motions)
 

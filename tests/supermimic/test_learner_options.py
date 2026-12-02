@@ -75,3 +75,24 @@ def test_agent_yaml_records_independent_native_fields(tmp_path, family, task, ov
         assert (saved["wm"]["batch_size"], saved["policy"]["batch_size"]) == (7, 4)
         assert saved["actor_hidden_dims"] == [16, 12] and saved["critic_hidden_dims"] == [24, 8]
         assert saved["dynamics_hidden_dims"] == [32, 16]
+
+
+@pytest.mark.parametrize("training", [False, True])
+@pytest.mark.parametrize("world_only", [False, True])
+@pytest.mark.parametrize("limited", [False, True])
+def test_blinkmimic_resource_options_follow_current_execution(training, world_only, limited):
+    argv = ["--world-model-checkpoint", "last.pt"] if world_only else []
+    args, _ = parse_cli("train", argv, family="blinkmimic")
+    current = blinkmimic.BlinkCfg(no_body_cache=limited, eprobe_max=4096 if limited else 0)
+    saved = asdict(blinkmimic.BlinkCfg(no_body_cache=not limited, eprobe_max=0 if limited else 4096))
+    cfg = resolve_learner(current, args, {"cfg": saved}, blinkmimic, training=training)
+    assert cfg.no_body_cache is limited
+    assert cfg.eprobe_max == (4096 if limited else 0)
+
+
+def test_blinkmimic_resource_defaults_and_invalid_limit():
+    args, _ = parse_cli("train", [], family="blinkmimic")
+    cfg = resolve_learner(blinkmimic.BlinkCfg(), args, {"cfg": {}}, blinkmimic)
+    assert cfg.no_body_cache is False and cfg.eprobe_max == 0
+    with pytest.raises(ValueError, match="eprobe_max"):
+        resolve_learner(blinkmimic.BlinkCfg(eprobe_max=-1), args, None, blinkmimic)

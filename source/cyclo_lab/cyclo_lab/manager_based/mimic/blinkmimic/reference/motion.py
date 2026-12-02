@@ -23,8 +23,9 @@ from ..core.rotations import quat_to_mat
 
 
 class IsaacMotionLib(MotionLib):
-    def __init__(self, bridge):
+    def __init__(self, bridge, *, cache_bodies=True):
         reference = bridge.motion
+        self.reference = reference
         self.root_p = reference.root_pos_w
         self.root_R = quat_to_mat(reference.root_quat_w)
         self.q, self.qd = reference.joint_pos, reference.joint_vel
@@ -33,11 +34,19 @@ class IsaacMotionLib(MotionLib):
         self.root_v_local = (inverse @ self.root_v[..., None]).squeeze(-1)
         self.root_w_local = (inverse @ self.root_w[..., None]).squeeze(-1)
         frames = torch.arange(len(self.q), device=self.q.device)
+        self.device, self.num_frames, self.fk_chunk = self.q.device, len(self.q), 8192
         self.clip_end = reference.motion_ends - 1
         self.clip_start = torch.cat((reference.motion_ends.new_zeros(1), reference.motion_ends[:-1]))
         self.clip_len = reference.motion_ends - self.clip_start
         self.names = [str(i) for i in range(len(self.clip_end))]
         self.clip_id = torch.bucketize(frames, reference.motion_ends, right=True)
-        p, q, v, w = reference.body_state(frames)
-        self.body_p, self.body_R, self.body_v, self.body_w = p, quat_to_mat(q), v, w
-        self.body_cached = True
+        self.body_cached = cache_bodies
+        if cache_bodies:
+            p, q, v, w = reference.body_state(frames)
+            self.body_p, self.body_R, self.body_v, self.body_w = p, quat_to_mat(q), v, w
+
+    def body_state(self, frames):
+        if self.body_cached:
+            return super().body_state(frames)
+        p, q, v, w = self.reference.body_state(frames)
+        return p, quat_to_mat(q), v, w
