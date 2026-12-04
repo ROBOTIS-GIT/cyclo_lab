@@ -116,29 +116,29 @@ class ReferenceTrajectoryCommand(CommandTerm):
 
     @property
     def body_pos_w(self) -> torch.Tensor:
-        return self.reference.body_position_w[self.frame_ids] + self._env.scene.env_origins[:, None, :]
+        return self.reference.body_position_at(self.frame_ids) + self._env.scene.env_origins[:, None, :]
 
     @property
     def body_quat_w(self) -> torch.Tensor:
-        return self.reference.body_orientation_w[self.frame_ids]
+        return self.reference.body_orientation_at(self.frame_ids)
 
     @property
     def body_lin_vel_w(self) -> torch.Tensor:
-        return self.reference.body_linear_velocity_w[self.frame_ids]
+        return self.reference.body_linear_velocity_at(self.frame_ids)
 
     @property
     def body_ang_vel_w(self) -> torch.Tensor:
-        return self.reference.body_angular_velocity_w[self.frame_ids]
+        return self.reference.body_angular_velocity_at(self.frame_ids)
 
     @property
     def termination_frame_ids(self) -> torch.Tensor:
         return self.frame_ids
 
     def anchor_pos_w_at(self, frames: torch.Tensor) -> torch.Tensor:
-        return self.reference.body_position_w[frames, self.reference_anchor_body_id] + self._env.scene.env_origins
+        return self.reference.body_position_at(frames)[:, self.reference_anchor_body_id] + self._env.scene.env_origins
 
     def anchor_quat_w_at(self, frames: torch.Tensor) -> torch.Tensor:
-        return self.reference.body_orientation_w[frames, self.reference_anchor_body_id]
+        return self.reference.body_orientation_at(frames)[:, self.reference_anchor_body_id]
 
     @property
     def anchor_pos_w(self) -> torch.Tensor:
@@ -150,11 +150,11 @@ class ReferenceTrajectoryCommand(CommandTerm):
 
     @property
     def anchor_lin_vel_w(self) -> torch.Tensor:
-        return self.reference.body_linear_velocity_w[self.frame_ids, self.reference_anchor_body_id]
+        return self.reference.body_linear_velocity_at(self.frame_ids)[:, self.reference_anchor_body_id]
 
     @property
     def anchor_ang_vel_w(self) -> torch.Tensor:
-        return self.reference.body_angular_velocity_w[self.frame_ids, self.reference_anchor_body_id]
+        return self.reference.body_angular_velocity_at(self.frame_ids)[:, self.reference_anchor_body_id]
 
     @property
     def robot_joint_pos(self) -> torch.Tensor:

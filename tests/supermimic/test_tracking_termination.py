@@ -29,7 +29,9 @@ def test_post_step_termination_uses_correct_frame_and_stays_inside_clip(targets_
     quat = torch.zeros(4, 1, 4)
     quat[::2, 0, 3] = 1
     quat[1::2, 0, 0] = 1
-    command.reference = SimpleNamespace(body_position_w=pos, body_orientation_w=quat)
+    command.reference = SimpleNamespace(
+        body_position_at=lambda frames: pos[frames], body_orientation_at=lambda frames: quat[frames],
+    )
     command._env = SimpleNamespace(scene=SimpleNamespace(env_origins=torch.zeros(4, 3)))
     expected = torch.tensor([0, 1, 2, 3] if targets_next_frame else [1, 1, 3, 3])
     command.robot_anchor_pos_w = pos[expected, 0]

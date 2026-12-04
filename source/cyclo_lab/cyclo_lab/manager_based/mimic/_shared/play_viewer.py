@@ -193,10 +193,11 @@ class TrackingPlayViewer:
         origin = bridge.env.scene.env_origins[0]
         offset = origin.new_tensor((0.0, 0.9 if self.separate else 0.0, 0.0))
         reference = self.command.reference
+        positions, orientations, _, _ = reference.body_state(frame)
         self.reference.display(
             bridge.robot.body_names,
-            reference._body_position_w[frame[0]] + origin - offset,
-            reference._body_orientation_w[frame[0]],
+            positions[0] + origin - offset,
+            orientations[0],
         )
         if self.prediction:
             names, positions, orientations = self.predicted

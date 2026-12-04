@@ -61,8 +61,8 @@ class IsaacMotion:
         self.joint_pos = reference.joint_position
         self.joint_vel = reference.joint_velocity
         root = env.scene["robot"].body_names.index("pelvis")
-        self.root_pos_w = reference._body_position_w[:, root]
-        self.root_quat_w = wxyz(reference._body_orientation_w[:, root])
+        self.root_pos_w, root_quat, _, self.root_ang_vel_w = reference.root_state(root)
+        self.root_quat_w = wxyz(root_quat)
         if hasattr(command, "motion_contracts"):
             self.contract = command.motion_contracts[0]
             self.root_lin_vel_w = command.root_velocity
@@ -73,7 +73,6 @@ class IsaacMotion:
             )
             self.root_lin_vel_w = root_velocity.to(env.device)
             self.motion_ends = torch.tensor([reference.num_frames], device=env.device)
-        self.root_ang_vel_w = reference._body_angular_velocity_w[:, root]
         self.time_step_total = reference.num_frames
 
     def body_state(self, times):

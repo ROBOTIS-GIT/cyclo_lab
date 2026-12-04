@@ -63,6 +63,10 @@ class UnitEnv:
             _body_linear_velocity_w=torch.tensor(arrays["body_lin_vel_w"]),
             _body_angular_velocity_w=torch.tensor(arrays["body_ang_vel_w"]),
         )
+        ref.root_state = lambda root: (
+            ref._body_position_w[:, root], ref._body_orientation_w[:, root],
+            ref._body_linear_velocity_w[:, root], ref._body_angular_velocity_w[:, root],
+        )
         self.frames = torch.zeros(1, dtype=torch.long)
         self.resample_counts = torch.zeros(1, dtype=torch.long)
         self.command_manager = NS(

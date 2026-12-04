@@ -24,6 +24,7 @@ __all__ = ["Runner", "restore_config", "configure_learner", "configure_environme
 
 def configure_environment(cfg, action, args, settings=None):
     cfg.probe_num_envs = 0
+    cfg.commands.reference_trajectory.no_body_cache = settings.no_body_cache if settings is not None else False
     if (action == "train" and settings is not None and settings.eprobe_every > 0
             and cfg.events.physics_material is not None):
         reference = cfg.commands.reference_trajectory

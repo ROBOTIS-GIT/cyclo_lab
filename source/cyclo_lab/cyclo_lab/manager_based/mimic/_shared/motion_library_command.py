@@ -34,6 +34,16 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
 
     def _load_reference(self, path):
         paths = [path, *getattr(self.cfg, "additional_motions", ())]
+        if self.cfg.no_body_cache:
+            from .kinematic_reference import KinematicReference
+            reference = KinematicReference(
+                paths, self.tracked_body_ids, urdf=self.robot.cfg.spawn.asset_path,
+                joint_names=self.robot.joint_names, body_names=self.robot.body_names, device=self.device,
+            )
+            self.motion_ends = reference.motion_ends
+            self.motion_contracts = reference.motion_contracts
+            self.root_velocity = reference.root_linear_velocity
+            return reference
         clips = [super(MotionLibraryCommand, self)._load_reference(p) for p in paths]
         if any(float(torch.as_tensor(clip.fps).item()) != 50 for clip in clips):
             raise ValueError("Native tracking requires 50 Hz references")
@@ -177,6 +187,8 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
             self.frame_ids += (self.reset_step != self._env.common_step_counter).long()
         else:
             self.frame_ids += 1
+        if self.cfg.no_body_cache:
+            self.reference.set_current_frames(self.frame_ids)
         return torch.where(self.frame_ids >= self.motion_ends[clip])[0]
 
     def __init__(self, cfg, env):
@@ -185,6 +197,8 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
         self.motion_contract = self.motion_contracts[0]
         root_velocity = self.root_velocity
         self.resample_counts = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        if cfg.no_body_cache:
+            return
         ref = self.reference
         root = self.robot.body_names.index("pelvis")
         fk = UrdfKinematics(self.robot.cfg.spawn.asset_path, self.robot.joint_names, self.robot.body_names, self.device)
@@ -238,6 +252,8 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
             self.reset_step[env_ids] = self._env.common_step_counter
             ends = self.motion_ends[torch.bucketize(self.frame_ids[env_ids], self.motion_ends, right=True)]
             self.frame_ids[env_ids] = self.frame_ids[env_ids].minimum(ends - 2)
+        if self.cfg.no_body_cache:
+            self.reference.set_current_frames(self.frame_ids)
         root_pos = self.body_pos_w[env_ids, 0].clone()
         root_ori = self.body_quat_w[env_ids, 0].clone()
         root_vel = torch.cat([self.body_lin_vel_w[env_ids, 0], self.body_ang_vel_w[env_ids, 0]], -1)
@@ -271,3 +287,5 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
         self.robot.write_root_link_velocity_to_sim_index(root_velocity=root_vel, env_ids=env_ids)
         if getattr(self.cfg, "targets_next_frame", False):
             self.frame_ids[env_ids] += 1
+            if self.cfg.no_body_cache:
+                self.reference.set_current_frames(self.frame_ids)

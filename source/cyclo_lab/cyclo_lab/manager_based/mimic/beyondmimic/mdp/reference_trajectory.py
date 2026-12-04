@@ -66,6 +66,30 @@ class ReferenceTrajectory:
         self._tracked_body_ids = tracked_body_ids
         self.num_frames = self.joint_position.shape[0]
 
+    def root_state(self, root):
+        return (
+            self._body_position_w[:, root], self._body_orientation_w[:, root],
+            self._body_linear_velocity_w[:, root], self._body_angular_velocity_w[:, root],
+        )
+
+    def body_state(self, frames):
+        return tuple(value[frames] for value in (
+            self._body_position_w, self._body_orientation_w,
+            self._body_linear_velocity_w, self._body_angular_velocity_w,
+        ))
+
+    def body_position_at(self, frames):
+        return self._body_position_w[frames][:, self._tracked_body_ids]
+
+    def body_orientation_at(self, frames):
+        return self._body_orientation_w[frames][:, self._tracked_body_ids]
+
+    def body_linear_velocity_at(self, frames):
+        return self._body_linear_velocity_w[frames][:, self._tracked_body_ids]
+
+    def body_angular_velocity_at(self, frames):
+        return self._body_angular_velocity_w[frames][:, self._tracked_body_ids]
+
     @property
     def body_position_w(self) -> torch.Tensor:
         return self._body_position_w[:, self._tracked_body_ids]
