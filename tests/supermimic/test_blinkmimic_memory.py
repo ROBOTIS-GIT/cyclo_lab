@@ -13,6 +13,7 @@ from cyclo_lab.manager_based.mimic._shared.motion_tracker import parse_cli, reso
 from cyclo_lab.manager_based.mimic.beyondmimic.mdp.reference_trajectory import ReferenceTrajectory
 from cyclo_lab.manager_based.mimic.blinkmimic import experiment
 from cyclo_lab.utils.k1_kinematics import UrdfKinematics
+from cyclo_lab.utils.mjwarp_memory import set_ccd_capacity
 
 
 @pytest.mark.parametrize("rev", [1, 2])
@@ -155,6 +156,49 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
     assert all(value.shape[0] == 2 for value in shared.reference._current_body_state)
 
 
+def test_newton_capacity_keeps_other_physics_settings_and_physx_rejects_it(monkeypatch):
+    from isaaclab_tasks.utils import resolve_task_config
+    from isaaclab_newton.physics.mjwarp_manager import NewtonMJWarpManager
+    from cyclo_lab.utils.mjwarp_memory_manager import LimitedCCDManager
+
+    task = "Cyclo-BlinkMimic-K1-Rev2-001"
+    env, _ = resolve_task_config(task, "learner_cfg_entry_point", overrides=["physics=newton_mjwarp"])
+    original = vars(env.sim.physics.solver_cfg).copy()
+    assert "nccdmax" not in original
+    set_ccd_capacity(env.sim.physics, 32)
+    solver_cfg = env.sim.physics.solver_cfg
+    assert solver_cfg.njmax == original["njmax"] and solver_cfg.nconmax == original["nconmax"]
+    data = NS(nworld=4, naconmax=512, naccdmax=512)
+    monkeypatch.setattr(NewtonMJWarpManager, "_create_solver", classmethod(lambda cls, model, cfg: NS(mjw_data=data)))
+    result = LimitedCCDManager._create_solver(None, solver_cfg)
+    assert result.mjw_data.naccdmax == 128 and result.mjw_data.naconmax == 512
+    solver_cfg.nccdmax = 129
+    with pytest.raises(ValueError, match="contact capacity"):
+        LimitedCCDManager._create_solver(None, solver_cfg)
+    with pytest.raises(ValueError, match="positive"):
+        set_ccd_capacity(env.sim.physics, -1)
+    env, _ = resolve_task_config(task, "learner_cfg_entry_point", overrides=["physics=isaacsim_physx"])
+    with pytest.raises(ValueError, match="requires Newton"):
+        set_ccd_capacity(env.sim.physics, 32)
+
+
+def test_cli_current_options_reach_environment_and_learner():
+    from isaaclab_tasks.utils import resolve_task_config
+    from test_runner_contract import UnitEnv
+    from cyclo_lab.manager_based.mimic.blinkmimic.training.runner import IsaacBlinkMimicRunner
+
+    args, overrides = parse_cli("play", ["--nccdmax", "32", "agent.no_body_cache=true",
+                                         "agent.critic_value_cap=true"], family="blinkmimic")
+    env, cfg = resolve_task_config("Cyclo-BlinkMimic-K1-Rev2-001", "learner_cfg_entry_point", overrides=overrides)
+    cfg = resolve_learner(cfg, args, None, experiment, overrides=overrides, training=False)
+    experiment.configure_environment(env, "play", args, cfg)
+    assert env.commands.reference_trajectory.no_body_cache is True and args.nccdmax == 32
+    cfg.enc_hidden = cfg.dec_hidden = cfg.wm_hidden = (16, 8)
+    cfg.wm_batch = cfg.pi_batch = 2
+    runner = IsaacBlinkMimicRunner(UnitEnv(), cfg)
+    assert runner.policy_learner.value_cap == pytest.approx(11.0)
+
+
 def test_cache_clear_only_precedes_initial_collection_warmup(monkeypatch):
     from cyclo_lab.manager_based.mimic.blinkmimic.training.runner import BlinkCfg, IsaacBlinkMimicRunner
 
@@ -172,3 +216,16 @@ def test_cache_clear_only_precedes_initial_collection_warmup(monkeypatch):
     IsaacBlinkMimicRunner.train_iteration(runner, 1)
     IsaacBlinkMimicRunner.train_iteration(runner, 1)
     assert calls == ["sync", "clear", "step", "step", "step", "step"]
+
+
+def test_ccd_configuration_does_not_import_physics_runtime_before_kit():
+    import subprocess
+    import sys
+
+    code = f"""import sys
+sys.path.insert(0, {str(REPO_ROOT / 'source/cyclo_lab')!r})
+from cyclo_lab.utils.mjwarp_memory import LimitedCCDSolverCfg
+assert isinstance(LimitedCCDSolverCfg().class_type, str)
+assert 'isaaclab_newton.physics.mjwarp_manager' not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)

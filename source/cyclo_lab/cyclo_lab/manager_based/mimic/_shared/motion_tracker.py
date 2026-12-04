@@ -31,6 +31,7 @@ def parse_cli(action, argv, *, family="supermimic"):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--motion-file", nargs="+", type=Path)
     parser.add_argument("--num-envs", "--num_envs", type=int)
+    parser.add_argument("--nccdmax", type=int, help="Newton MuJoCo Warp CCD capacity per environment")
     parser.add_argument(
         "--iterations", "--max_iterations", type=int,
         default=3500 if family == "blinkmimic" else 1_000_000,
@@ -225,6 +226,9 @@ def main(action, task, argv, *, family):
         settings, args, bundle, experiment, overrides=overrides, training=action == "train"
     )
     experiment.configure_environment(cfg, action, args, settings)
+    if args.nccdmax is not None:
+        from cyclo_lab.utils.mjwarp_memory import set_ccd_capacity
+        set_ccd_capacity(cfg.sim.physics, args.nccdmax)
     validate_native_cfg(cfg)
 
     args.task = task
