@@ -83,16 +83,20 @@ def test_agent_yaml_records_independent_native_fields(tmp_path, family, task, ov
 def test_blinkmimic_resource_options_follow_current_execution(training, world_only, limited):
     argv = ["--world-model-checkpoint", "last.pt"] if world_only else []
     args, _ = parse_cli("train", argv, family="blinkmimic")
-    current = blinkmimic.BlinkCfg(no_body_cache=limited, eprobe_max=4096 if limited else 0)
-    saved = asdict(blinkmimic.BlinkCfg(no_body_cache=not limited, eprobe_max=0 if limited else 4096))
+    current = blinkmimic.BlinkCfg(no_body_cache=limited, eprobe_max=4096 if limited else 0, critic_value_cap=limited)
+    saved = asdict(blinkmimic.BlinkCfg(
+        no_body_cache=not limited, eprobe_max=0 if limited else 4096, critic_value_cap=not limited,
+    ))
     cfg = resolve_learner(current, args, {"cfg": saved}, blinkmimic, training=training)
     assert cfg.no_body_cache is limited
     assert cfg.eprobe_max == (4096 if limited else 0)
+    assert cfg.critic_value_cap is limited
 
 
 def test_blinkmimic_resource_defaults_and_invalid_limit():
     args, _ = parse_cli("train", [], family="blinkmimic")
     cfg = resolve_learner(blinkmimic.BlinkCfg(), args, {"cfg": {}}, blinkmimic)
     assert cfg.no_body_cache is False and cfg.eprobe_max == 0
+    assert cfg.critic_value_cap is False
     with pytest.raises(ValueError, match="eprobe_max"):
         resolve_learner(blinkmimic.BlinkCfg(eprobe_max=-1), args, None, blinkmimic)

@@ -90,6 +90,7 @@ class BlinkCfg:
     wm_batches: int = 5
     critic_epochs: int = 5
     critic_minibatches: int = 4
+    critic_value_cap: bool = False
     contact_reward: float = 0.25
     pi_ema: float = 0.995
     buffer_steps: int = 1024
@@ -196,6 +197,7 @@ class IsaacBlinkMimicRunner:
                 hist=cfg.hist, goal_frames=cfg.goal_frames, horizon=cfg.horizon,
                 pi_batch=cfg.pi_batch, gamma=cfg.gamma, lam=cfg.lam, contact_reward=cfg.contact_reward,
                 critic_epochs=cfg.critic_epochs, critic_minibatches=cfg.critic_minibatches,
+                critic_value_cap=cfg.critic_value_cap,
                 pi_clip_value=0.1, pi_ema=cfg.pi_ema,
                 no_sync=self.cuda_graph, cuda_graph=self.cuda_graph,
             ),
@@ -206,6 +208,8 @@ class IsaacBlinkMimicRunner:
             compile_critic=compile_kernels,
         )
         self._wm_update = self._update_world_model
+        if self.policy_learner.value_cap is not None:
+            print(f"critic value cap: {self.policy_learner.value_cap:g}")
         self._policy_update = lambda: self.policy_learner.update(self.buffer)
         self._updates_ready = False
         self.steps = torch.zeros(self.num_train_envs, device=self.device, dtype=torch.int32)
@@ -377,6 +381,10 @@ class IsaacBlinkMimicRunner:
     def train_iteration(self, collection_steps=None):
         collection_start = time.perf_counter()
         if self.buffer.size == 0:
+            if torch.device(self.device).type == "cuda":
+                # Newton captures its physics graph on the first collection step.
+                torch.cuda.synchronize(self.device)
+                torch.cuda.empty_cache()
             for _ in range(max(self.cfg.warmup_steps, self.cfg.wm_window, self.cfg.hist)):
                 self.step(True)
         steps = collection_steps

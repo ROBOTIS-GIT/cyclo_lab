@@ -130,8 +130,8 @@ def resolve_learner(settings, args, bundle, experiment, *, overrides=(), trainin
         saved = experiment.restore_config(bundle["cfg"])
         if training and hasattr(settings, "wm_structured"):
             saved.wm_structured = settings.wm_structured
-        # Resource limits belong to the current execution, including playback.
-        for name in ("no_body_cache", "eprobe_max"):
+        # Resource limits and optional value bounds follow the current execution.
+        for name in ("no_body_cache", "eprobe_max", "critic_value_cap"):
             if hasattr(settings, name):
                 setattr(saved, name, getattr(settings, name))
         # resolve_task_config already parsed these values. Keep explicit agent

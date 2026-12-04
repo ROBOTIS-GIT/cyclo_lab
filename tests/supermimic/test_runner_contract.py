@@ -231,7 +231,7 @@ def test_blink_skips_nonfinite_actor_gradient_without_advancing_adam():
     actor = torch.nn.Linear(1, 1, bias=False)
     optimizer = torch.optim.Adam(actor.parameters())
     learner = PolicyLearner(
-        NS(no_sync=False, pi_clip_value=0.1), actor, critic=None, dynamics=None,
+        NS(no_sync=False, pi_clip_value=0.1, critic_value_cap=False), actor, critic=None, dynamics=None,
         actor_optimizer=optimizer, critic_optimizer=None, mdp=None, motion=None,
         normalize_context=None, check_finite=True,
     )
