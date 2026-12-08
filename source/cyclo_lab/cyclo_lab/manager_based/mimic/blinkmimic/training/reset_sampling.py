@@ -21,6 +21,9 @@ import torch
 from ..core.sampling_bins import episode_return, probe_distribution, record_probe_failures, reset_probabilities, update_bin_statistics
 
 
+PROBE_DECAY = 0.7  # native --eprobe_decay of the main preset
+
+
 class BlinkResetSampler:
     """One-second clip-local bins, with low-return and recent-failure resets."""
 
@@ -69,9 +72,9 @@ class BlinkResetSampler:
         ids = torch.multinomial(probs, len(env_ids), replacement=True)
         return self.starts[ids] + (torch.rand(len(ids), device=self.device) * self.widths[ids]).long()
 
-    def record_probe(self, failures, *, cycle_fraction=1.0):
+    def record_probe(self, failures, *, decay=PROBE_DECAY):
         bins = self.bins_at(torch.as_tensor(failures, dtype=torch.long, device=self.device))
-        record_probe_failures(self.probe_failures, bins, 0.7 ** cycle_fraction)
+        record_probe_failures(self.probe_failures, bins, decay)
 
     def record(self, frames, reward, terminated, done, steps):
         self.start_bin = torch.where(steps == 0, self.bins_at(frames), self.start_bin)

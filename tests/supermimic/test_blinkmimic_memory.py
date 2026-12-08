@@ -25,7 +25,7 @@ def test_compact_reference_matches_body_cache_across_clip_boundary(rev):
         joints = data["joint_names"].tolist()[::-1]
         bodies = data["body_names"].tolist()[::-1]
     tracked = [bodies.index(name) for name in ("pelvis", "left_ankle_roll_link", "torso_link")]
-    compact = KinematicReference(paths, tracked, urdf=urdf, joint_names=joints, body_names=bodies, device="cpu")
+    compact = KinematicReference.from_files(paths, tracked, urdf=urdf, joint_names=joints, body_names=bodies, device="cpu")
     full = [ReferenceTrajectory(p, tracked, joint_names=joints, body_names=bodies) for p in paths]
     frames = torch.tensor([0, 17, full[0].num_frames - 1, full[0].num_frames, compact.num_frames - 1])
     expected_pos = torch.cat([r._body_position_w for r in full])[frames]
@@ -51,6 +51,40 @@ def test_compact_reference_matches_body_cache_across_clip_boundary(rev):
     assert compact_bytes < full_bytes / 4
 
 
+def test_shared_reference_uses_producer_tensors_without_copies():
+    from cyclo_lab.manager_based.mimic._shared.kinematic_reference import (
+        FIELDS, register_shared_reference, shared_reference_payload, take_shared_reference,
+    )
+
+    root = REPO_ROOT / "source/cyclo_lab/data/motions/K1_rev2"
+    paths = [root / f"dance{i}/dance{i}.npz" for i in (1, 2)]
+    urdf = REPO_ROOT / "third_party/ai_sapiens/ai_sapiens_description/urdf/k1_rev2/k1.urdf"
+    with np.load(paths[0]) as data:
+        joints, bodies = data["joint_names"].tolist(), data["body_names"].tolist()
+    tracked = [bodies.index(name) for name in ("pelvis", "left_ankle_roll_link")]
+    options = dict(urdf=urdf, joint_names=joints, body_names=bodies, device="cpu")
+    source = KinematicReference.from_files(paths, tracked, **options)
+    command = NS(reference=source, robot=NS(body_names=bodies), root_velocity=source.root_linear_velocity,
+                 motion_ends=source.motion_ends, motion_contracts=source.motion_contracts)
+    wxyz = source.root_orientation[:, [3, 0, 1, 2]]
+    register_shared_reference("probe", shared_reference_payload(command, wxyz))
+    shared = KinematicReference.from_shared(take_shared_reference("probe"), tracked, **options)
+    for name in FIELDS:
+        assert getattr(shared, name).data_ptr() == getattr(source, name).data_ptr()
+    assert shared.root_orientation_wxyz is wxyz and source.root_orientation_wxyz is None
+    assert shared.num_frames == source.num_frames and shared.motion_contracts == source.motion_contracts
+    frames = torch.tensor([0, int(source.motion_ends[0]), source.num_frames - 1])
+    for got, expected in zip(shared.body_state(frames), source.body_state(frames), strict=True):
+        torch.testing.assert_close(got, expected, rtol=0, atol=0)
+    with pytest.raises(KeyError):
+        take_shared_reference("probe")  # Taken once: the registry keeps no second reference.
+
+    # Cached references share strided root views of their body arrays.
+    cached = [ReferenceTrajectory(p, tracked, joint_names=joints, body_names=bodies) for p in paths[:1]][0]
+    position, *_ = cached.root_state(bodies.index("pelvis"))
+    assert position.data_ptr() == cached._body_position_w[:, bodies.index("pelvis")].data_ptr()
+
+
 @pytest.mark.parametrize("rev", [1, 2])
 @pytest.mark.parametrize("targets_next_frame", [False, True], ids=["blink", "super"])
 def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targets_next_frame, monkeypatch):
@@ -63,7 +97,7 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
     calls = [0, 0]
 
     def command(index):
-        ref = KinematicReference(paths, tracked, urdf=urdf, joint_names=joints, body_names=bodies, device="cpu")
+        ref = KinematicReference.from_files(paths, tracked, urdf=urdf, joint_names=joints, body_names=bodies, device="cpu")
         cmd = object.__new__(MotionLibraryCommand)
         cmd.reference = ref
         cmd.frame_ids = torch.tensor([3, 17])
@@ -77,7 +111,7 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
                      targets_next_frame=targets_next_frame, failure_sampling_ema_alpha=0.1,
                      start_from_zero=True, reset_pose_noise={}, reset_velocity_noise={},
                      reset_joint_position_noise=(0., 0.))
-        cmd._env = NS(device="cpu", num_envs=2, common_step_counter=1, cfg=NS(probe_num_envs=0),
+        cmd._env = NS(device="cpu", num_envs=2, common_step_counter=1, cfg=NS(),
                       scene=NS(env_origins=torch.tensor([[0., 0., 0.], [2., 3., 0.]])))
         state = ref.body_state(cmd.frame_ids)
         limits = torch.tensor([-10., 10.]).expand(2, len(joints), 2)
@@ -125,11 +159,11 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
     assert calls == [14, 1]
     compare()
 
-    # A subset reset (also used for probes/playback selection) must invalidate FK
+    # A subset reset (also used for eprobe/playback selection) must invalidate FK
     # even though the mutable frame tensor and simulation step are unchanged.
     for cmd in (baseline, shared):
         cmd.playback_frames = torch.tensor([0, int(cmd.motion_ends[0])])
-        cmd._reset_reference(torch.tensor([1]), randomize=False)
+        cmd._resample_command(torch.tensor([1]))
         cmd._update_metrics()
     compare()
 
@@ -145,7 +179,7 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
     # Progress to each clip's last frame, then cross the boundary and reset.
     for cmd in (baseline, shared):
         cmd.playback_frames = cmd.motion_ends - 2
-        cmd._reset_reference(torch.arange(2), randomize=False)
+        cmd._resample_command(torch.arange(2))
         cmd.playback_frames = None
     for _ in range(3):
         for cmd in (baseline, shared):

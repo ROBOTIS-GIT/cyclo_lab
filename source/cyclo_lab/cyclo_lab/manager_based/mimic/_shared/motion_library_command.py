@@ -13,6 +13,7 @@ from isaaclab.utils.math import quat_from_euler_xyz, quat_mul, sample_uniform
 from cyclo_lab.manager_based.mimic.beyondmimic.mdp.commands import ReferenceTrajectoryCommand
 from cyclo_lab.utils.k1_motion_physics import validate_motion_physics
 from cyclo_lab.utils.k1_kinematics import UrdfKinematics
+from .kinematic_reference import ROOT_BODY, KinematicReference, take_shared_reference
 
 
 def at_motion_end(env, command_name):
@@ -34,12 +35,19 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
 
     def _load_reference(self, path):
         paths = [path, *getattr(self.cfg, "additional_motions", ())]
+        if self.cfg.shared_reference is not None and not self.cfg.no_body_cache:
+            raise ValueError("A shared reference provides root/joint motion only; set no_body_cache")
         if self.cfg.no_body_cache:
-            from .kinematic_reference import KinematicReference
-            reference = KinematicReference(
-                paths, self.tracked_body_ids, urdf=self.robot.cfg.spawn.asset_path,
-                joint_names=self.robot.joint_names, body_names=self.robot.body_names, device=self.device,
+            options = dict(
+                urdf=self.robot.cfg.spawn.asset_path, joint_names=self.robot.joint_names,
+                body_names=self.robot.body_names, device=self.device,
             )
+            if self.cfg.shared_reference is not None:
+                reference = KinematicReference.from_shared(
+                    take_shared_reference(self.cfg.shared_reference), self.tracked_body_ids, **options
+                )
+            else:
+                reference = KinematicReference.from_files(paths, self.tracked_body_ids, **options)
             self.motion_ends = reference.motion_ends
             self.motion_contracts = reference.motion_contracts
             self.root_velocity = reference.root_linear_velocity
@@ -69,13 +77,6 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
         if getattr(self, "playback_frames", None) is not None:
             self.frame_ids[env_ids] = self.playback_frames[env_ids]
             return
-        probe_count = getattr(self._env.cfg, "probe_num_envs", 0)
-        if probe_count:
-            training_count = self.num_envs - probe_count
-            self.frame_ids[env_ids[env_ids >= training_count]] = 0
-            env_ids = env_ids[env_ids < training_count]
-            if len(env_ids) == 0:
-                return
         if not self.cfg.start_from_zero and getattr(self, "sampler", None) is not None:
             self.frame_ids[env_ids] = self.sampler.sample(env_ids)
             return
@@ -200,7 +201,7 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
         if cfg.no_body_cache:
             return
         ref = self.reference
-        root = self.robot.body_names.index("pelvis")
+        root = self.robot.body_names.index(ROOT_BODY)
         fk = UrdfKinematics(self.robot.cfg.spawn.asset_path, self.robot.joint_names, self.robot.body_names, self.device)
         _, _, link_velocity, angular_velocity = fk(
             ref._body_position_w[:, root],
@@ -235,17 +236,6 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
             env_ids = torch.arange(self.num_envs, device=self.device)[env_ids]
         if len(env_ids) == 0:
             return
-        probe_count = getattr(self._env.cfg, "probe_num_envs", 0)
-        if probe_count:
-            training_count = self.num_envs - probe_count
-            self._reset_reference(env_ids[env_ids < training_count], randomize=True)
-            self._reset_reference(env_ids[env_ids >= training_count], randomize=False)
-        else:
-            self._reset_reference(env_ids, randomize=True)
-
-    def _reset_reference(self, env_ids, *, randomize):
-        if len(env_ids) == 0:
-            return
         self.resample_counts[env_ids] += 1
         self._sample_start_frames(env_ids)
         if getattr(self.cfg, "clip_timeout", False):
@@ -257,22 +247,21 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
         root_pos = self.body_pos_w[env_ids, 0].clone()
         root_ori = self.body_quat_w[env_ids, 0].clone()
         root_vel = torch.cat([self.body_lin_vel_w[env_ids, 0], self.body_ang_vel_w[env_ids, 0]], -1)
+        keys = ("x", "y", "z", "roll", "pitch", "yaw")
+        ranges = torch.tensor(
+            [self.cfg.reset_pose_noise.get(k, (0.0, 0.0)) for k in keys],
+            device=self.device,
+        )
+        noise = sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=self.device)
+        root_pos += noise[:, :3]
+        root_ori = quat_mul(quat_from_euler_xyz(noise[:, 3], noise[:, 4], noise[:, 5]), root_ori)
+        ranges = torch.tensor(
+            [self.cfg.reset_velocity_noise.get(k, (0.0, 0.0)) for k in keys],
+            device=self.device,
+        )
+        root_vel += sample_uniform(ranges[:, 0], ranges[:, 1], root_vel.shape, device=self.device)
         joint_pos = self.joint_pos[env_ids].clone()
-        if randomize:
-            keys = ("x", "y", "z", "roll", "pitch", "yaw")
-            ranges = torch.tensor(
-                [self.cfg.reset_pose_noise.get(k, (0.0, 0.0)) for k in keys],
-                device=self.device,
-            )
-            noise = sample_uniform(ranges[:, 0], ranges[:, 1], (len(env_ids), 6), device=self.device)
-            root_pos += noise[:, :3]
-            root_ori = quat_mul(quat_from_euler_xyz(noise[:, 3], noise[:, 4], noise[:, 5]), root_ori)
-            ranges = torch.tensor(
-                [self.cfg.reset_velocity_noise.get(k, (0.0, 0.0)) for k in keys],
-                device=self.device,
-            )
-            root_vel += sample_uniform(ranges[:, 0], ranges[:, 1], root_vel.shape, device=self.device)
-            joint_pos += sample_uniform(*self.cfg.reset_joint_position_noise, joint_pos.shape, joint_pos.device)
+        joint_pos += sample_uniform(*self.cfg.reset_joint_position_noise, joint_pos.shape, joint_pos.device)
         use_hard_limits = getattr(self.cfg, "clip_timeout", False) and not self.cfg.targets_next_frame
         limits = (
             self.robot.data.default_joint_pos_limits if use_hard_limits else self.robot.data.soft_joint_pos_limits

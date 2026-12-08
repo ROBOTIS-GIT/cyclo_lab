@@ -63,6 +63,65 @@ def _prepare_optimizer_for_graph(optimizer, device):
             group["lr"] = torch.as_tensor(group["lr"], device=device, dtype=torch.float32)
 
 
+def configure_numerics(cfg, device):
+    """Match native train.py: autocast MLPs only; state integration, FK and
+    rewards retain FP32. ELEMENTWISE lets compile fuse small rotations."""
+    is_cuda = torch.device(device).type == "cuda"
+    networks.AMP_DTYPE = torch.bfloat16 if is_cuda and cfg.amp == "bf16" else None
+    rotations.ELEMENTWISE = cfg.fused_rot
+    if is_cuda:
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    return is_cuda
+
+
+def make_mdp(bridge, motion, default, context_dim):
+    reward_cfg = RewardCfg(term_height=bridge.anchor_pos_threshold, term_tilt=bridge.anchor_ori_threshold,
+                           foot_contact_z=bridge.env.cfg.foot_contact_z)
+    mdp = MDP(Kinematics(bridge), motion, default, context_dim, cfg=reward_cfg)
+    mdp.feet = [bridge.fk.body_names.index(side + "_ankle_roll_link") for side in ("left", "right")]
+    return mdp
+
+
+def make_policy(cfg, bridge, mdp, motion, default):
+    scale, _ = bridge.action_transform()
+    skip = (GOAL_Q_OFFSET, default.tolist(), scale.tolist()) if cfg.pi_ref_skip else None
+    return Policy(
+        mdp.obs_dim,
+        motion.goal_dim(cfg.goal_frames),
+        bridge.num_actions,
+        hist=cfg.hist,
+        enc_hidden=cfg.enc_hidden,
+        dec_hidden=cfg.dec_hidden,
+        ref_skip=skip,
+    ).to(bridge.device)
+
+
+def split_state(x, n):
+    return (
+        x[:, :3],
+        quat_to_mat(x[:, 3:7]),
+        x[:, 7 + n : 10 + n],
+        x[:, 10 + n : 13 + n],
+        x[:, 7 : 7 + n],
+        x[:, 13 + n :],
+    )
+
+
+def context(env):
+    """Privileged dynamics context: friction, encoder offsets and torso COM shift."""
+    return torch.cat((env.tracking_friction, -env.encoder_bias, env.tracking_com_delta), -1)
+
+
+def push_history(history, observation, steps, length):
+    """Append ``observation``; a world whose episode just started repeats it ``length`` times."""
+    initial = observation[:, None].expand(-1, length, -1)
+    if history is None:
+        return initial
+    shifted = torch.cat((history[:, 1:], observation[:, None]), dim=1)
+    return torch.where(steps[:, None, None] == 0, initial, shifted)
+
+
 @dataclass
 class BlinkCfg:
     compile_kernels: bool = True
@@ -79,6 +138,9 @@ class BlinkCfg:
     eprobe_start: int = 1000
     eprobe_every: int = 125
     eprobe_max: int = 0  # 0: evaluate every tile; otherwise cycle through partial sweeps.
+    eprobe_steps: int = 20  # Evaluation steps launched per training iteration (native --eprobe_async 20).
+    # Reference body states by FK on demand instead of a per-frame cache. Body poses then come from
+    # FK rather than the NPZ body arrays: equal up to float32 rounding (about 6e-4 mm on the K1 dances).
     no_body_cache: bool = False
     wm_window: int = 8
     horizon: int = 32
@@ -110,54 +172,33 @@ class IsaacBlinkMimicRunner:
     def __init__(self, env, cfg):
         self.cfg, self.env = cfg, env
         self.bridge = bridge = IsaacMotionBridge(env)
-        self.num_train_envs = bridge.env.num_envs - getattr(bridge.env.cfg, "probe_num_envs", 0)
         self.device = bridge.device
-        is_cuda = torch.device(self.device).type == "cuda"
+        is_cuda = configure_numerics(cfg, self.device)
         compile_kernels = cfg.compile_kernels and is_cuda
         self.cuda_graph = cfg.cuda_graph and is_cuda
-        # Match native train.py: autocast MLPs only; state integration, FK and
-        # rewards retain FP32. ELEMENTWISE lets compile fuse small rotations.
-        networks.AMP_DTYPE = torch.bfloat16 if is_cuda and cfg.amp == "bf16" else None
-        rotations.ELEMENTWISE = cfg.fused_rot
-        if is_cuda:
-            torch.backends.cuda.matmul.allow_tf32 = True
-            torch.backends.cudnn.allow_tf32 = True
         # Native train.py sets this separately from PolicyUpdateCfg.no_sync.
         # Running statistics must not read CUDA scalars on the host during capture.
         RunningNorm.no_sync = self.cuda_graph
-        self.metrics = EpisodeMetrics(self.num_train_envs, self.device, reward_scale=0.1)
+        self.metrics = EpisodeMetrics(bridge.env.num_envs, self.device, reward_scale=0.1)
         self.motion = IsaacMotionLib(bridge, cache_bodies=not cfg.no_body_cache)
         self.sampler = None
         if hasattr(bridge.env, "encoder_bias"):
             from .reset_sampling import BlinkResetSampler
 
             command = bridge.env.command_manager.get_term("reference_trajectory")
-            self.sampler = command.sampler = BlinkResetSampler(bridge.env, command, cfg.gamma, num_envs=self.num_train_envs)
+            self.sampler = command.sampler = BlinkResetSampler(bridge.env, command, cfg.gamma)
         joints = bridge.num_actions
         default = bridge.robot.data.default_joint_pos.torch[0]
-        self.xi = default.new_zeros(self.num_train_envs, 1 + joints + 3)
-        reward_cfg = RewardCfg(term_height=bridge.anchor_pos_threshold, term_tilt=bridge.anchor_ori_threshold,
-                               foot_contact_z=bridge.env.cfg.foot_contact_z)
-        self.mdp = MDP(Kinematics(bridge), self.motion, default, self.xi.shape[-1], cfg=reward_cfg)
-        self.mdp.feet = [bridge.fk.body_names.index(side + "_ankle_roll_link") for side in ("left", "right")]
+        self.xi = default.new_zeros(bridge.env.num_envs, 1 + joints + 3)
+        self.mdp = make_mdp(bridge, self.motion, default, self.xi.shape[-1])
         self.motion.set_ref_contact(self.mdp.feet)
         self.mirror = Mirror(
             bridge.robot,
             {"joint_offset": slice(1, joints + 1), "com": slice(joints + 1, joints + 4)},
             self.device,
         )
-        scale, _ = bridge.action_transform()
-        skip = (GOAL_Q_OFFSET, default.tolist(), scale.tolist()) if cfg.pi_ref_skip else None
         goal_dim = self.motion.goal_dim(cfg.goal_frames)
-        self.actor = Policy(
-            self.mdp.obs_dim,
-            goal_dim,
-            joints,
-            hist=cfg.hist,
-            enc_hidden=cfg.enc_hidden,
-            dec_hidden=cfg.dec_hidden,
-            ref_skip=skip,
-        ).to(self.device)
+        self.actor = make_policy(cfg, bridge, self.mdp, self.motion, default)
         self.dynamics = WorldModel(
             joints,
             self.xi.shape[-1],
@@ -184,7 +225,7 @@ class IsaacBlinkMimicRunner:
             "critic": torch.optim.Adam(self.critic.parameters(), lr=cfg.lr),
         }
         self.buffer = ReplayBuffer(
-            cfg.buffer_steps, self.num_train_envs, self.device, joints, self.xi.shape[-1]
+            cfg.buffer_steps, bridge.env.num_envs, self.device, joints, self.xi.shape[-1]
         )
         self.wm_learner = WorldModelLearner(
             self.dynamics, self.optimizers["dynamics"], self.normalized_context,
@@ -212,12 +253,11 @@ class IsaacBlinkMimicRunner:
             print(f"critic value cap: {self.policy_learner.value_cap:g}")
         self._policy_update = lambda: self.policy_learner.update(self.buffer)
         self._updates_ready = False
-        self.steps = torch.zeros(self.num_train_envs, device=self.device, dtype=torch.int32)
-        self.previous = torch.zeros_like(bridge.robot.data.joint_pos.torch[:self.num_train_envs])
+        self.steps = torch.zeros(bridge.env.num_envs, device=self.device, dtype=torch.int32)
+        self.previous = torch.zeros_like(bridge.robot.data.joint_pos.torch)
         self.history = None
         self.iteration = 0
-        from .probe import TrainingProbe
-        self.probe = TrainingProbe(self) if self.num_train_envs < bridge.env.num_envs else None
+        self.probe = None  # Created by the first eprobe schedule check; owns a separate process.
         # Compile collection tensors separately from simulator stepping, resets,
         # and variable-size filtering. Keep the modules unchanged for checkpoints
         # and export; playback continues to use the eager EMA policy.
@@ -247,36 +287,22 @@ class IsaacBlinkMimicRunner:
         return torch.cat(((raw[..., :1] - 0.75) / 0.45, raw[..., 1:-3] / 0.01, raw[..., -3:] / 0.05), -1)
 
     def state(self, x=None):
-        if x is None:
-            x = self.bridge.generalized_state()[:self.num_train_envs]
-        n = self.bridge.num_actions
-        return (
-            x[:, :3],
-            quat_to_mat(x[:, 3:7]),
-            x[:, 7 + n : 10 + n],
-            x[:, 10 + n : 13 + n],
-            x[:, 7 : 7 + n],
-            x[:, 13 + n :],
-        )
+        return split_state(self.bridge.generalized_state() if x is None else x, self.bridge.num_actions)
+
+    def current_context(self):
+        """The dynamics context of this step; zeros without dynamics randomization."""
+        if hasattr(self.bridge.env, "encoder_bias"):
+            self.xi = context(self.bridge.env)
+        return self.xi
 
     @torch.no_grad()
     def step(self, training):
-        state, f = self.state(), self.bridge.frame_ids()[:self.num_train_envs]
-        env = self.bridge.env
-        if hasattr(env, "encoder_bias"):
-            self.xi = torch.cat((env.tracking_friction[:self.num_train_envs],
-                                 -env.encoder_bias[:self.num_train_envs],
-                                 env.tracking_com_delta[:self.num_train_envs]), -1)
+        state, f = self.state(), self.bridge.frame_ids()
         observe = self._collect_obs if training else self.mdp.obs
-        observation = observe(state, self.previous, self.xi, f)
+        observation = observe(state, self.previous, self.current_context(), f)
         if training:
             observation = self.mdp.add_noise(observation)
-        initial = observation[:, None].expand(-1, self.cfg.hist, -1)
-        if self.history is None:
-            self.history = initial
-        else:
-            shifted = torch.cat((self.history[:, 1:], observation[:, None]), dim=1)
-            self.history = torch.where(self.steps[:, None, None] == 0, initial, shifted)
+        self.history = push_history(self.history, observation, self.steps, self.cfg.hist)
         make_goal = self._collect_goal if training else self.motion.goal
         goal = make_goal(f, self.cfg.goal_frames)
         if training:
@@ -287,16 +313,13 @@ class IsaacBlinkMimicRunner:
         if training:
             action = (action + torch.randn_like(action) * self.cfg.action_noise).clamp(-20, 20)
         resets = self.bridge.reset_counts()
-        applied = torch.cat((action, self.probe.actions())) if self.probe else action
-        _, reward, all_term, trunc, extras = self.env.step(applied)
-        all_done = all_term | trunc | (self.bridge.reset_counts() != resets)
-        term, trunc = all_term[:self.num_train_envs], trunc[:self.num_train_envs]
-        reward, done = reward[:self.num_train_envs], all_done[:self.num_train_envs]
+        _, reward, term, trunc, extras = self.env.step(action)
+        done = term | trunc | (self.bridge.reset_counts() != resets)
         if training:
-            after = self.bridge.generalized_state()[:self.num_train_envs]
+            after = self.bridge.generalized_state()
             captured = "final_obs" in extras and "tracking_state" in extras["final_obs"]
             if captured:
-                after = torch.where((term | trunc)[:, None], extras["final_obs"]["tracking_state"][:self.num_train_envs], after)
+                after = torch.where((term | trunc)[:, None], extras["final_obs"]["tracking_state"], after)
             after = self.state(after)
             if self.sampler is not None:
                 next_frame = (f + 1).minimum(self.motion.clip_end[self.motion.clip_id[f]])
@@ -332,9 +355,6 @@ class IsaacBlinkMimicRunner:
             )
         self.steps = torch.where(done, 0, self.steps + 1)
         self.previous = torch.where(done[:, None], 0.0, action)
-
-        if self.probe:
-            self.probe.advance(all_term[self.num_train_envs:], all_done[self.num_train_envs:])
         return term, done
 
     def actor_checkpoint(self):

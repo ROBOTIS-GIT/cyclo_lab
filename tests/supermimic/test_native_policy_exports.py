@@ -148,7 +148,6 @@ def test_new_motion_library_and_checkpoint_selection(tmp_path):
     reset_ids = MotionLibraryCommand._advance_reference(source)
     assert reset_ids.tolist() == [1, 3]
     source.cfg = SimpleNamespace(start_from_zero=True)
-    source._env = SimpleNamespace(cfg=SimpleNamespace(probe_num_envs=0))
     MotionLibraryCommand._sample_start_frames(source, reset_ids)
     assert source.frame_ids.tolist() == [2, 3, 7, 0]
 

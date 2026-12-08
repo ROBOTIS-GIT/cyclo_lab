@@ -18,38 +18,31 @@
 
 from datetime import datetime
 import json
-from zipfile import ZipFile
 
-import numpy as np
 import torch
 
+from .core.eprobe import probe_tiles, sweep_bounds
+from .training.runner import push_history, split_state
 
-PROBE_TILE_FRAMES = 300
-
-
-def probe_world_count(paths, limit=0):
-    """Count probe tiles from NPZ headers without loading motion arrays twice."""
-    count = 0
-    for path in paths:
-        with ZipFile(path) as archive, archive.open("joint_pos.npy") as array:
-            version = np.lib.format.read_magic(array)
-            read_header = (np.lib.format.read_array_header_1_0 if version == (1, 0)
-                           else np.lib.format.read_array_header_2_0)
-            shape, _, _ = read_header(array)
-        count += len(range(0, shape[0] - 1, PROBE_TILE_FRAMES))
-    return min(count, limit) if limit else count
+PROBE_TILE_FRAMES = 300  # native --eprobe_tile
 
 
 def evaluation_segments(ends, *, tiles=False, lead=0):
-    """Stable clip order shared by training probes and standalone evaluation."""
-    segments = []
-    begin = 0
-    for index, end in enumerate(ends):
-        stride = PROBE_TILE_FRAMES if tiles else end - begin
-        for start in range(begin, end - 1, stride):
-            segments.append((index, max(begin, start - lead), min(end - 1, start + stride)))
-        begin = end
-    return segments
+    """(clip, first frame, stop frame) in clip order, shared by training probes and evaluation.
+
+    Tiles and their bounds use native BlinkMimic's eprobe formulas; without tiles each clip
+    is one segment over all its transitions.
+    """
+    ends = torch.as_tensor(ends, dtype=torch.long)
+    clip_start = torch.cat((ends.new_zeros(1), ends[:-1]))
+    clip_end = ends - 1
+    if not tiles:
+        return [(index, start, end) for index, (start, end)
+                in enumerate(zip(clip_start.tolist(), clip_end.tolist())) if end > start]
+    starts = probe_tiles(clip_start, clip_end, PROBE_TILE_FRAMES)
+    clip = torch.bucketize(starts, ends, right=True)
+    first, stop, _ = sweep_bounds(starts, lead, clip, clip_start, clip_end, PROBE_TILE_FRAMES)
+    return list(zip(clip.tolist(), first.tolist(), stop.tolist()))
 
 
 class EvaluationQueue:
@@ -92,52 +85,103 @@ class EvaluationQueue:
                 for (c, s, e), f in zip(self.segments, self.failures.tolist(), strict=True)]
 
 
-@torch.no_grad()
-def evaluate(runner, *, tiles=False, selection=None):
-    command = runner.bridge.env.command_manager.get_term("reference_trajectory")
-    lead = int(torch.randint(200, 451, ()).item()) if tiles else 0
-    segments = evaluation_segments(command.motion_ends.tolist(), tiles=tiles, lead=lead)
-    if selection is not None:
-        segments = [segments[index] for index in selection]
-    runner.history = None
-    runner.steps.zero_()
-    runner.previous.zero_()
+class EvaluationRollout:
+    """Run a policy over queued segments on every world, as native eprobe sweeps do.
 
-    def reset(env_ids, frames):
-        command.playback_frames = runner.bridge.frame_ids()
-        command.playback_frames[env_ids] = frames
+    Standalone evaluation and the eprobe worker both evaluate through this class.
+    ``context`` returns the privileged dynamics context of the current step.
+    """
+
+    def __init__(self, env, bridge, mdp, motion, policy, *, goal_frames, hist, context):
+        self.env, self.bridge, self.mdp, self.motion, self.policy = env, bridge, mdp, motion, policy
+        self.goal_frames, self.hist, self.context = goal_frames, hist, context
+        self.command = env.command_manager.get_term("reference_trajectory")
+        self.env_ids = torch.arange(env.num_envs, device=env.device)
+        self.previous = torch.zeros(env.num_envs, bridge.num_actions, device=env.device)
+        self.steps = torch.zeros(env.num_envs, device=env.device, dtype=torch.long)
+        self.history = None
+        self.queue = None
+
+    @property
+    def active(self):
+        return self.queue is not None and self.queue.active
+
+    @property
+    def finished(self):
+        return self.queue is not None and not self.queue.active
+
+    def start(self, segments):
+        self.history = None
+        self.steps.zero_()
+        self.previous.zero_()
+        self.queue = EvaluationQueue(segments, self.env_ids, self._reset)
+
+    def take_records(self):
+        """The finished queue's results; the rollout is then idle."""
+        records, self.queue = self.queue.records(), None
+        return records
+
+    @torch.no_grad()
+    def _reset(self, env_ids, frames):
+        self.command.playback_frames = self.bridge.frame_ids()
+        self.command.playback_frames[env_ids] = frames
         try:
-            runner.bridge.env.reset(env_ids=env_ids)
+            self.env.reset(env_ids=env_ids)
         finally:
-            command.playback_frames = None
+            self.command.playback_frames = None
         # step() rebuilds history only for rows whose step counter is zero.
-        runner.steps[env_ids] = 0
-        runner.previous[env_ids] = 0
+        self.steps[env_ids] = 0
+        self.previous[env_ids] = 0
 
-    queue = EvaluationQueue(segments, torch.arange(runner.bridge.env.num_envs, device=runner.device), reset)
-    while queue.active:
-        frames = runner.bridge.frame_ids()
-        terminated, done = runner.step(False)
-        queue.advance(frames, terminated, done)
-    return queue.records()
+    @torch.no_grad()
+    def step(self):
+        frames = self.bridge.frame_ids()
+        state = split_state(self.bridge.generalized_state(), self.bridge.num_actions)
+        observation = self.mdp.obs(state, self.previous, self.context(), frames)
+        self.history = push_history(self.history, observation, self.steps, self.hist)
+        action = self.policy(self.history, self.motion.goal(frames, self.goal_frames))
+        # Native sweeps count a non-finite action as a failure. Keep NaN out of the simulator.
+        nonfinite = ~torch.isfinite(action).all(-1)
+        action = torch.where(nonfinite[:, None], 0.0, action)
+        resets = self.bridge.reset_counts()
+        _, _, terminated, truncated, _ = self.env.step(action)
+        done = terminated | truncated | (self.bridge.reset_counts() != resets) | nonfinite
+        terminated = terminated | nonfinite
+        self.steps = torch.where(done, 0, self.steps + 1)
+        self.previous = torch.where(done[:, None], 0.0, action)
+        self.queue.advance(frames, terminated, done)
+
+    def run(self, count=None):
+        """Step until the queue is finished, or at most ``count`` steps; return the steps taken."""
+        steps = 0
+        while self.active and (count is None or steps < count):
+            self.step()
+            steps += 1
+        return steps
 
 
-def write_evaluation_report(runner, checkpoint, probe_report=None, *, selection_path=None):
+def evaluate(runner, *, tiles=False, segments=None):
+    """Evaluate ``segments`` (clip, first frame, stop frame), or every clip or tile."""
+    command = runner.bridge.env.command_manager.get_term("reference_trajectory")
+    if segments is None:
+        lead = int(torch.randint(200, 451, ()).item()) if tiles else 0
+        segments = evaluation_segments(command.motion_ends.tolist(), tiles=tiles, lead=lead)
+    rollout = EvaluationRollout(
+        runner.bridge.env, runner.bridge, runner.mdp, runner.motion, runner.average.module,
+        goal_frames=runner.cfg.goal_frames, hist=runner.cfg.hist, context=runner.current_context,
+    )
+    rollout.start(segments)
+    rollout.run()
+    return rollout.take_records()
+
+
+def write_evaluation_report(runner, checkpoint, probe_report=None, *, segments_path=None):
     report = probe_report or (
         checkpoint.parent / "evaluation" / f"{datetime.now():%Y%m%dT%H%M%S%f}" / "clips.json"
     )
     report.parent.mkdir(parents=True, exist_ok=True)
-    selection = json.loads(selection_path.read_text()) if selection_path else None
-    report.write_text(json.dumps(evaluate(runner, tiles=bool(probe_report), selection=selection), indent=2))
+    segments = None
+    if segments_path:
+        segments = [(row["clip"], row["start"], row["end"]) for row in json.loads(segments_path.read_text())]
+    report.write_text(json.dumps(evaluate(runner, tiles=bool(probe_report), segments=segments), indent=2))
     print(f"[INFO] Wrote evaluation to {report}", flush=True)
-
-
-def run_training_probe_if_due(runner, task, output, backend, save_checkpoint, motions):
-    step = runner.iteration
-    interval = runner.cfg.eprobe_every
-    if (runner.probe is None or runner.probe.active or interval <= 0
-            or step < runner.cfg.eprobe_start or step % interval):
-        return
-    save_checkpoint()
-    directory = output / "evaluation" / f"{step}-{datetime.now():%Y%m%dT%H%M%S%f}"
-    runner.probe.start(directory)

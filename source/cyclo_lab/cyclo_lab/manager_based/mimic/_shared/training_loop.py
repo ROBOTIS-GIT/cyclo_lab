@@ -91,7 +91,7 @@ def run_training_loop(runner, args, root, task, motions, backend, task_motions, 
         window = TrainingLogWindow()
         for _ in range(runner.iteration, args.iterations):
             if training_probe is not None:
-                training_probe(runner, task, output, backend, save_checkpoint, motions)
+                training_probe(runner, task, output, save_checkpoint, motions)
             iteration_start = time.perf_counter()
             previous_steps = runner.metrics.total_steps
             try:

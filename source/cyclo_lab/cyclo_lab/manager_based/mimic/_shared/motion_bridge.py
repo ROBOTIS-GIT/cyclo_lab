@@ -21,6 +21,7 @@ import torch
 from cyclo_lab.utils.k1_kinematics import UrdfKinematics
 from cyclo_lab.utils.k1_motion_validation import validate_motion
 from cyclo_lab.utils.k1_motion_physics import URDF, validate_motion_physics
+from .kinematic_reference import ROOT_BODY
 
 BODIES = (
     "pelvis",
@@ -60,9 +61,11 @@ class IsaacMotion:
         self.fk = fk
         self.joint_pos = reference.joint_position
         self.joint_vel = reference.joint_velocity
-        root = env.scene["robot"].body_names.index("pelvis")
+        root = env.scene["robot"].body_names.index(ROOT_BODY)
         self.root_pos_w, root_quat, _, self.root_ang_vel_w = reference.root_state(root)
-        self.root_quat_w = wxyz(root_quat)
+        # An eprobe worker's shared reference already carries the training process's wxyz copy.
+        shared_wxyz = getattr(reference, "root_orientation_wxyz", None)
+        self.root_quat_w = wxyz(root_quat) if shared_wxyz is None else shared_wxyz
         if hasattr(command, "motion_contracts"):
             self.contract = command.motion_contracts[0]
             self.root_lin_vel_w = command.root_velocity

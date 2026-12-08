@@ -76,6 +76,8 @@ class MotionLibraryCommandCfg(ReferenceTrajectoryCommandCfg):
     class_type: type = MotionLibraryCommand
     additional_motions: tuple[str, ...] = ()
     no_body_cache: bool = False
+    # Set by the BlinkMimic eprobe worker: root/joint tensors shared by the training process.
+    shared_reference: str | None = None
     clip_timeout: bool = True
     targets_next_frame: bool = False
 
@@ -123,7 +125,6 @@ class MotionLibraryTerminationsCfg:
 
 @configclass
 class K1MotionLibraryEnvCfg(ManagerBasedRLEnvCfg):
-    probe_num_envs: int = 0  # Trailing worlds reserved for BlinkMimic evaluation.
     scene: MySceneCfg = MySceneCfg(num_envs=4096, env_spacing=2.5)
     observations: MotionLibraryObservationsCfg = MotionLibraryObservationsCfg()
     actions: ActionsCfg = ActionsCfg()

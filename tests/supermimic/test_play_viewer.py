@@ -204,7 +204,6 @@ def test_explicit_playback_frames_take_precedence_over_sampling():
     from cyclo_lab.manager_based.mimic._shared.motion_library_command import MotionLibraryCommand
 
     command = object.__new__(MotionLibraryCommand)
-    command._env = NS(cfg=NS(probe_num_envs=0))
     command.cfg = NS(start_from_zero=True, clip_timeout=False)
     command.frame_ids = torch.tensor([2, 4])
     command.motion_ends = torch.tensor([3, 8])
@@ -220,7 +219,6 @@ def test_motion_sampler_resumes_after_clearing_playback_selection():
     from cyclo_lab.manager_based.mimic._shared.motion_library_command import MotionLibraryCommand
 
     command = object.__new__(MotionLibraryCommand)
-    command._env = NS(cfg=NS(probe_num_envs=0))
     command.cfg = NS(start_from_zero=False)
     command.frame_ids = torch.tensor([2, 4])
     command.playback_frames = torch.tensor([1, 3])
