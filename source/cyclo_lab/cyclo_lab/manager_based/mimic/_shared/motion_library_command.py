@@ -24,6 +24,16 @@ def at_motion_end(env, command_name):
 
 
 class MotionLibraryCommand(ReferenceTrajectoryCommand):
+    def anchor_pos_w_at(self, frames):
+        if self._anchor_is_root:
+            return self.reference.root_state(self._root_id)[0][frames] + self._env.scene.env_origins
+        return super().anchor_pos_w_at(frames)
+
+    def anchor_quat_w_at(self, frames):
+        if self._anchor_is_root:
+            return self.reference.root_state(self._root_id)[1][frames]
+        return super().anchor_quat_w_at(frames)
+
     @property
     def termination_frame_ids(self):
         # Isaac tests for termination before advancing the command. Blink observes
@@ -194,14 +204,21 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
+        # The root (the anchor tracking_contract requires) is read from the root arrays: the body
+        # cache holds the same values, and FK passes the root state through unchanged, so neither
+        # needs the full body arrays or chain.
+        self._root_id = self.robot.body_names.index(ROOT_BODY)
+        self._anchor_is_root = self.robot_anchor_body_id == self._root_id
+        self._first_body_is_root = self.cfg.body_names[0] == ROOT_BODY
         self.reset_step = torch.full_like(self.frame_ids, -1)
         self.motion_contract = self.motion_contracts[0]
         root_velocity = self.root_velocity
         self.resample_counts = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
         if cfg.no_body_cache:
+            self.reference.use_cuda_graph(self.num_envs)
             return
         ref = self.reference
-        root = self.robot.body_names.index(ROOT_BODY)
+        root = self._root_id
         fk = UrdfKinematics(self.robot.cfg.spawn.asset_path, self.robot.joint_names, self.robot.body_names, self.device)
         _, _, link_velocity, angular_velocity = fk(
             ref._body_position_w[:, root],
@@ -243,10 +260,19 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
             ends = self.motion_ends[torch.bucketize(self.frame_ids[env_ids], self.motion_ends, right=True)]
             self.frame_ids[env_ids] = self.frame_ids[env_ids].minimum(ends - 2)
         if self.cfg.no_body_cache:
-            self.reference.set_current_frames(self.frame_ids)
-        root_pos = self.body_pos_w[env_ids, 0].clone()
-        root_ori = self.body_quat_w[env_ids, 0].clone()
-        root_vel = torch.cat([self.body_lin_vel_w[env_ids, 0], self.body_ang_vel_w[env_ids, 0]], -1)
+            self.reference.refresh_current_frames(self.frame_ids, env_ids)
+        if self._first_body_is_root:
+            # Only the reset environments' root, not every environment's tracked bodies.
+            frames = self.frame_ids[env_ids]
+            root_state = self.reference.root_state(self._root_id)
+            position, orientation, linear, angular = (value[frames] for value in root_state)
+            root_pos = position + self._env.scene.env_origins[env_ids]
+            root_ori = orientation
+            root_vel = torch.cat([linear, angular], -1)
+        else:
+            root_pos = self.body_pos_w[env_ids, 0].clone()
+            root_ori = self.body_quat_w[env_ids, 0].clone()
+            root_vel = torch.cat([self.body_lin_vel_w[env_ids, 0], self.body_ang_vel_w[env_ids, 0]], -1)
         keys = ("x", "y", "z", "roll", "pitch", "yaw")
         ranges = torch.tensor(
             [self.cfg.reset_pose_noise.get(k, (0.0, 0.0)) for k in keys],
@@ -277,4 +303,4 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
         if getattr(self.cfg, "targets_next_frame", False):
             self.frame_ids[env_ids] += 1
             if self.cfg.no_body_cache:
-                self.reference.set_current_frames(self.frame_ids)
+                self.reference.refresh_current_frames(self.frame_ids, env_ids)

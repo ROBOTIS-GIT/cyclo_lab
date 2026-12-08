@@ -74,6 +74,10 @@ class KinematicReference:
         self.fps = 50
         self._current_frames = None
         self._current_body_state = None
+        self._graph_batch = self._graph = self._graph_frames = self._graph_state = None
+        # Device index tensors: a Python list index is copied from the host, which a capture forbids.
+        self._to_wxyz = torch.tensor([3, 0, 1, 2], device=device)
+        self._to_xyzw = torch.tensor([1, 2, 3, 0], device=device)
 
     @classmethod
     def from_files(cls, paths, tracked_body_ids, *, urdf, joint_names, body_names, device):
@@ -118,20 +122,69 @@ class KinematicReference:
         self._current_frames = frames
         self._current_body_state = None
 
+    def refresh_current_frames(self, frames, env_ids):
+        """Keep the shared FK result after only ``frames[env_ids]`` changed.
+
+        FK is computed row by row, so recomputing the changed rows gives the values a
+        full recomputation would. Without a current result this is set_current_frames.
+        """
+        # A graph replay of the full batch costs less than eager FK of a few rows.
+        graphed = self._graph_batch is not None and frames.shape == (self._graph_batch,)
+        if graphed or frames is not self._current_frames or self._current_body_state is None:
+            self.set_current_frames(frames)
+            return
+        for cached, fresh in zip(self._current_body_state, self._fk_at(frames[env_ids]), strict=True):
+            cached[env_ids] = fresh
+
     def root_state(self, root):
         assert root == self.root_id
         return (self.root_position, self.root_orientation,
                 self.root_linear_velocity, self.root_angular_velocity)
 
-    def body_state(self, frames):
-        if frames is self._current_frames and self._current_body_state is not None:
-            return self._current_body_state
+    def use_cuda_graph(self, batch):
+        """Replay FK for ``batch`` frames from one CUDA graph.
+
+        FK launches hundreds of small kernels; replaying them as a graph runs the same
+        kernels without the launch overhead, so values equal eager FK. Other batch sizes
+        stay eager.
+        """
+        if torch.device(self.root_position.device).type == "cuda":
+            self._graph_batch = batch
+
+    def _fk_at(self, frames):
+        if self._graph_batch is None or frames.shape != (self._graph_batch,):
+            return self._body_state_at(frames)
+        if self._graph is None:
+            self._capture(frames)
+        self._graph_frames.copy_(frames)
+        self._graph.replay()
+        # Replays overwrite the graph outputs, and a cached result is refreshed in place.
+        return tuple(value.clone() for value in self._graph_state)
+
+    def _capture(self, frames):
+        self._graph_frames = frames.clone()
+        side = torch.cuda.Stream(device=frames.device)
+        side.wait_stream(torch.cuda.current_stream(frames.device))
+        with torch.cuda.stream(side):  # Warm up outside the capture, as CUDA graphs require.
+            self._body_state_at(self._graph_frames)
+        torch.cuda.current_stream(frames.device).wait_stream(side)
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph, capture_error_mode="thread_local"):
+            self._graph_state = self._body_state_at(self._graph_frames)
+        self._graph = graph
+
+    def _body_state_at(self, frames):
         p, q, v, w = self.fk(
-            self.root_position[frames], self.root_orientation[frames][..., [3, 0, 1, 2]],
+            self.root_position[frames], self.root_orientation[frames][..., self._to_wxyz],
             self.joint_position[frames], self.root_linear_velocity[frames],
             self.root_angular_velocity[frames], self.joint_velocity[frames],
         )
-        state = p, q[..., [1, 2, 3, 0]], v, w
+        return p, q[..., self._to_xyzw], v, w
+
+    def body_state(self, frames):
+        if frames is self._current_frames and self._current_body_state is not None:
+            return self._current_body_state
+        state = self._fk_at(frames)
         if frames is self._current_frames:
             self._current_body_state = state
         return state

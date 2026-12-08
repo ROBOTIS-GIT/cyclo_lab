@@ -95,6 +95,7 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
         joints, bodies = data["joint_names"].tolist(), data["body_names"].tolist()
     tracked = [bodies.index(name) for name in ("pelvis", "left_ankle_roll_link", "torso_link")]
     calls = [0, 0]
+    rows = [[], []]
 
     def command(index):
         ref = KinematicReference.from_files(paths, tracked, urdf=urdf, joint_names=joints, body_names=bodies, device="cpu")
@@ -107,6 +108,8 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
         cmd.tracked_body_ids = tracked
         cmd.robot_anchor_body_id = bodies.index("pelvis")
         cmd.reference_anchor_body_id = 0
+        cmd._root_id = bodies.index("pelvis")
+        cmd._anchor_is_root = cmd._first_body_is_root = True
         cmd.cfg = NS(body_names=[bodies[i] for i in tracked], no_body_cache=True, clip_timeout=True,
                      targets_next_frame=targets_next_frame, failure_sampling_ema_alpha=0.1,
                      start_from_zero=True, reset_pose_noise={}, reset_velocity_noise={},
@@ -115,7 +118,7 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
                       scene=NS(env_origins=torch.tensor([[0., 0., 0.], [2., 3., 0.]])))
         state = ref.body_state(cmd.frame_ids)
         limits = torch.tensor([-10., 10.]).expand(2, len(joints), 2)
-        cmd.robot = NS(data=NS(body_pos_w=NS(torch=state[0]), body_quat_w=NS(torch=state[1]),
+        cmd.robot = NS(body_names=bodies, data=NS(body_pos_w=NS(torch=state[0]), body_quat_w=NS(torch=state[1]),
                               body_link_lin_vel_w=NS(torch=state[2]), body_link_ang_vel_w=NS(torch=state[3]),
                               joint_pos=NS(torch=ref.joint_position[cmd.frame_ids]),
                               joint_vel=NS(torch=ref.joint_velocity[cmd.frame_ids]),
@@ -132,12 +135,15 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
 
         def counted_fk(*args):
             calls[index] += 1
+            rows[index].append(len(args[0]))
             return fk(*args)
 
         ref.fk = counted_fk
         if index == 0:
-            # Before this change every accessor computed FK independently.
+            # Before this change every accessor computed FK independently, and the root
+            # (anchor and reset pose) came out of the full body chain.
             monkeypatch.setattr(ref, "set_current_frames", lambda frames: None)
+            cmd._anchor_is_root = cmd._first_body_is_root = False
         return cmd
 
     baseline, shared = command(0), command(1)
@@ -161,11 +167,14 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
 
     # A subset reset (also used for eprobe/playback selection) must invalidate FK
     # even though the mutable frame tensor and simulation step are unchanged.
+    before = len(rows[1])
     for cmd in (baseline, shared):
         cmd.playback_frames = torch.tensor([0, int(cmd.motion_ends[0])])
         cmd._resample_command(torch.tensor([1]))
         cmd._update_metrics()
     compare()
+    # Only the reset environment's rows are recomputed; the root reset pose needs no FK.
+    assert rows[1][before:] == [1] * (1 + targets_next_frame)
 
     # Other reference queries must neither use nor replace the command's cache.
     before = calls[1]
@@ -188,6 +197,38 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
             cmd._update_metrics()
         compare()
     assert all(value.shape[0] == 2 for value in shared.reference._current_body_state)
+
+
+@pytest.mark.parametrize("no_body_cache", [False, True], ids=["cache", "fk"])
+def test_root_reads_equal_body_arrays_and_fk(no_body_cache):
+    from cyclo_lab.manager_based.mimic.beyondmimic.mdp.commands import ReferenceTrajectoryCommand
+
+    path = REPO_ROOT / "source/cyclo_lab/data/motions/K1_rev2/dance1/dance1.npz"
+    urdf = REPO_ROOT / "third_party/ai_sapiens/ai_sapiens_description/urdf/k1_rev2/k1.urdf"
+    with np.load(path) as data:
+        joints, bodies = data["joint_names"].tolist(), data["body_names"].tolist()
+    tracked = [bodies.index(name) for name in ("pelvis", "left_ankle_roll_link", "torso_link")]
+    if no_body_cache:
+        reference = KinematicReference.from_files([path], tracked, urdf=urdf, joint_names=joints, body_names=bodies, device="cpu")
+    else:
+        reference = ReferenceTrajectory(path, tracked, joint_names=joints, body_names=bodies)
+    cmd = object.__new__(MotionLibraryCommand)
+    cmd.reference, cmd.robot = reference, NS(body_names=bodies)
+    cmd.robot_anchor_body_id, cmd.reference_anchor_body_id = bodies.index("pelvis"), 0
+    cmd._root_id = bodies.index("pelvis")
+    cmd._anchor_is_root = cmd._first_body_is_root = True
+    cmd.cfg = NS(body_names=[bodies[i] for i in tracked])
+    cmd._env = NS(scene=NS(env_origins=torch.tensor([[0., 0., 0.], [2., 3., 0.], [0., -1., 0.]])))
+    frames = torch.tensor([0, 17, reference.num_frames - 1])
+    # Root arrays against the tracked bodies (cache: body arrays; no cache: FK), bit for bit.
+    torch.testing.assert_close(cmd.anchor_pos_w_at(frames), ReferenceTrajectoryCommand.anchor_pos_w_at(cmd, frames),
+                               rtol=0, atol=0)
+    torch.testing.assert_close(cmd.anchor_quat_w_at(frames), ReferenceTrajectoryCommand.anchor_quat_w_at(cmd, frames),
+                               rtol=0, atol=0)
+    tracked_state = (reference.body_position_at(frames), reference.body_orientation_at(frames),
+                     reference.body_linear_velocity_at(frames), reference.body_angular_velocity_at(frames))
+    for root_value, body_value in zip(reference.root_state(cmd._root_id), tracked_state, strict=True):
+        torch.testing.assert_close(root_value[frames], body_value[:, 0], rtol=0, atol=0)
 
 
 def test_newton_capacity_keeps_other_physics_settings_and_physx_rejects_it(monkeypatch):
@@ -263,3 +304,33 @@ assert isinstance(LimitedCCDSolverCfg().class_type, str)
 assert 'isaaclab_newton.physics.mjwarp_manager' not in sys.modules
 """
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs need a GPU")
+def test_cuda_graph_fk_equals_eager_and_keeps_other_batches_eager():
+    root = REPO_ROOT / "source/cyclo_lab/data/motions/K1_rev2"
+    paths = [root / f"dance{i}/dance{i}.npz" for i in (1, 2)]
+    urdf = REPO_ROOT / "third_party/ai_sapiens/ai_sapiens_description/urdf/k1_rev2/k1.urdf"
+    with np.load(paths[0]) as data:
+        joints, bodies = data["joint_names"].tolist(), data["body_names"].tolist()
+    tracked = [bodies.index(name) for name in ("pelvis", "left_ankle_roll_link")]
+    options = dict(urdf=urdf, joint_names=joints, body_names=bodies, device="cuda")
+    eager = KinematicReference.from_files(paths, tracked, **options)
+    graphed = KinematicReference.from_files(paths, tracked, **options)
+    graphed.use_cuda_graph(512)
+    for _ in range(3):  # Capture, then replays with new frames.
+        current = torch.randint(0, eager.num_frames, (512,), device="cuda")
+        graphed.set_current_frames(current)
+        for got, expected in zip(graphed.body_state(current), eager.body_state(current), strict=True):
+            assert torch.equal(got, expected)
+    assert graphed._graph is not None
+    # After a subset reset the full batch is replayed again; values equal eager FK.
+    env_ids = torch.tensor([3, 100, 511], device="cuda")
+    current[env_ids] = torch.tensor([0, 1, eager.num_frames - 1], device="cuda")
+    graphed.refresh_current_frames(current, env_ids)
+    for got, expected in zip(graphed.body_state(current), eager.body_state(current), strict=True):
+        assert torch.equal(got, expected)
+    other = torch.arange(7, device="cuda")
+    for got, expected in zip(graphed.body_state(other), eager.body_state(other), strict=True):
+        assert torch.equal(got, expected)
