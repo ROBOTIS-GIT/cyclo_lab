@@ -276,7 +276,7 @@ def main(argv=None):
     # Same clip order as training: segments and failure frames index the training library.
     select_motions(cfg, "play", argparse.Namespace(motion_file=args.motion_file))
     if args.nccdmax is not None:
-        from cyclo_lab.utils.mjwarp_memory import set_ccd_capacity
+        from cyclo_lab.utils.newton_ccd import set_ccd_capacity
         set_ccd_capacity(cfg.sim.physics, args.nccdmax)
     args.require_kit = True
     with launch_simulation(cfg, args):

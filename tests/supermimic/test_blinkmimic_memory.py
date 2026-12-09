@@ -13,7 +13,7 @@ from cyclo_lab.manager_based.mimic._shared.motion_tracker import parse_cli, reso
 from cyclo_lab.manager_based.mimic.beyondmimic.mdp.reference_trajectory import ReferenceTrajectory
 from cyclo_lab.manager_based.mimic.blinkmimic import experiment
 from cyclo_lab.utils.k1_kinematics import UrdfKinematics
-from cyclo_lab.utils.mjwarp_memory import set_ccd_capacity
+from cyclo_lab.utils.newton_ccd import set_ccd_capacity
 
 
 @pytest.mark.parametrize("rev", [1, 2])
@@ -234,7 +234,7 @@ def test_root_reads_equal_body_arrays_and_fk(no_body_cache):
 def test_newton_capacity_keeps_other_physics_settings_and_physx_rejects_it(monkeypatch):
     from isaaclab_tasks.utils import resolve_task_config
     from isaaclab_newton.physics.mjwarp_manager import NewtonMJWarpManager
-    from cyclo_lab.utils.mjwarp_memory_manager import LimitedCCDManager
+    from cyclo_lab.utils.newton_ccd import LimitedCCDManager
 
     task = "Cyclo-BlinkMimic-K1-Rev2-001"
     env, _ = resolve_task_config(task, "learner_cfg_entry_point", overrides=["physics=newton_mjwarp"])
@@ -299,7 +299,7 @@ def test_ccd_configuration_does_not_import_physics_runtime_before_kit():
 
     code = f"""import sys
 sys.path.insert(0, {str(REPO_ROOT / 'source/cyclo_lab')!r})
-from cyclo_lab.utils.mjwarp_memory import LimitedCCDSolverCfg
+from cyclo_lab.utils.newton_ccd import LimitedCCDSolverCfg
 assert isinstance(LimitedCCDSolverCfg().class_type, str)
 assert 'isaaclab_newton.physics.mjwarp_manager' not in sys.modules
 """

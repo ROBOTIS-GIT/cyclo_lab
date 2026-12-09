@@ -228,7 +228,7 @@ def main(action, task, argv, *, family):
     )
     experiment.configure_environment(cfg, action, args, settings)
     if args.nccdmax is not None:
-        from cyclo_lab.utils.mjwarp_memory import set_ccd_capacity
+        from cyclo_lab.utils.newton_ccd import set_ccd_capacity
         set_ccd_capacity(cfg.sim.physics, args.nccdmax)
     validate_native_cfg(cfg)
 
