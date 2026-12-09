@@ -21,6 +21,7 @@ import math
 from pathlib import Path
 import torch
 from .. import REPO_ROOT
+from cyclo_lab.manager_based.mimic._shared.kinematic_reference import ROOT_BODY
 from cyclo_lab.manager_based.mimic._shared.motion_bridge import BODIES
 
 
@@ -74,8 +75,8 @@ def validate_native_cfg(cfg):
         raise ValueError(
             "Native motion tracking requires exactly 50 Hz policy timing; no resampling"
         )
-    if cfg.commands.reference_trajectory.anchor_body_name != "pelvis":
-        raise ValueError("Motion tracking requires the pelvis anchor")
+    if cfg.commands.reference_trajectory.anchor_body_name != ROOT_BODY:
+        raise ValueError(f"Motion tracking requires the {ROOT_BODY} anchor")
 
     if list(cfg.commands.reference_trajectory.body_names) != list(BODIES):
         raise ValueError(

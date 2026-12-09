@@ -54,13 +54,18 @@ def test_blink_keeps_wm_error_and_native_nonfinite_count():
     runner.decay_start = None
     runner.sampler = None
     runner.buffer = object()
-    runner.optimizers = {name: NS(param_groups=[{}]) for name in ("actor", "critic", "dynamics")}
+    runner.optimizers = {name: NS(param_groups=[{"lr": 4e-4}]) for name in ("actor", "critic", "dynamics")}
     results = iter([(torch.tensor(2.0), torch.tensor(4.0)), (torch.tensor(6.0), torch.tensor(8.0))])
     runner.wm_learner = NS(update=lambda *a, **kw: next(results))
     runner.policy_learner = NS(
         update=lambda _: tuple(torch.tensor(v) for v in (-1.0, 0.2, 0.5, 0.1, 0.8)),
         nonfinite=torch.tensor(3),
     )
+    runner.cuda_graph = False
+    runner._updates_ready = True
+    runner._wm_update = runner._update_world_model
+    runner._policy_update = lambda: runner.policy_learner.update(runner.buffer)
+    runner.average = NS(n_averaged=torch.tensor(0))
     logs = runner.update()
     assert logs["Loss/world_model"] == 4.0
     assert logs["BlinkMimic/world_model_error_4_steps"] == 6.0

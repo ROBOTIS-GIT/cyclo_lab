@@ -14,12 +14,10 @@ from cyclo_lab.manager_based.mimic.beyondmimic.mdp.terminations import (
 
 @pytest.mark.parametrize("targets_next_frame", [False, True], ids=["blink", "super"])
 def test_post_step_termination_uses_correct_frame_and_stays_inside_clip(targets_next_frame):
-    class Command:
-        termination_frame_ids = MotionLibraryCommand.termination_frame_ids
-        anchor_pos_w_at = MotionLibraryCommand.anchor_pos_w_at
-        anchor_quat_w_at = MotionLibraryCommand.anchor_quat_w_at
+    class Command(MotionLibraryCommand):
+        robot_anchor_pos_w = robot_anchor_quat_w = None  # Set below instead of read from the robot.
 
-    command = Command()
+    command = object.__new__(Command)
     command.cfg = SimpleNamespace(clip_timeout=True, targets_next_frame=targets_next_frame)
     command.frame_ids = torch.arange(4)
     command.motion_ends = torch.tensor([2, 4])
@@ -29,7 +27,13 @@ def test_post_step_termination_uses_correct_frame_and_stays_inside_clip(targets_
     quat = torch.zeros(4, 1, 4)
     quat[::2, 0, 3] = 1
     quat[1::2, 0, 0] = 1
-    command.reference = SimpleNamespace(body_position_w=pos, body_orientation_w=quat)
+    # The anchor (the root) is read from the root arrays, with or without the body cache.
+    command.reference = SimpleNamespace(
+        body_position_at=lambda frames: pytest.fail("the root needs no body arrays or FK"),
+        body_orientation_at=lambda frames: pytest.fail("the root needs no body arrays or FK"),
+        root_state=lambda root: (pos[:, root], quat[:, root], None, None),
+    )
+    command._root_id, command._anchor_is_root = 0, True
     command._env = SimpleNamespace(scene=SimpleNamespace(env_origins=torch.zeros(4, 3)))
     expected = torch.tensor([0, 1, 2, 3] if targets_next_frame else [1, 1, 3, 3])
     command.robot_anchor_pos_w = pos[expected, 0]

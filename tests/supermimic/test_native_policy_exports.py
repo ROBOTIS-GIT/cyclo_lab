@@ -143,7 +143,8 @@ def test_new_motion_library_and_checkpoint_selection(tmp_path):
     from types import SimpleNamespace
 
     ends = torch.tensor([3, 8])
-    source = SimpleNamespace(cfg=SimpleNamespace(clip_timeout=False), frame_ids=torch.tensor([1, 2, 6, 7]), motion_ends=ends)
+    source = SimpleNamespace(cfg=SimpleNamespace(clip_timeout=False, no_body_cache=False),
+                             frame_ids=torch.tensor([1, 2, 6, 7]), motion_ends=ends)
     reset_ids = MotionLibraryCommand._advance_reference(source)
     assert reset_ids.tolist() == [1, 3]
     source.cfg = SimpleNamespace(start_from_zero=True)

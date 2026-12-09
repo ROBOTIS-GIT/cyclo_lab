@@ -2,6 +2,13 @@
 Changelog for package cyclo_lab
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+3.2.2 (2026-12-09)
+------------------
+* Improved BlinkMimic training speed and GPU memory usage for large motion libraries.
+* Moved BlinkMimic exploration probes to a separate evaluation process.
+* Added optional critic value bounds and Newton CCD workspace limits.
+* Contributors: Kiwoong Park
+
 3.2.1 (2026-11-30)
 ------------------
 * Updated the BlinkMimic submodule pointer to include CUDA graph warmup stream reuse.

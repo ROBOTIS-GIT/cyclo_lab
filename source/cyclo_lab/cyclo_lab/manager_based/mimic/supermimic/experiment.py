@@ -29,7 +29,7 @@ training_probe = None
 evaluate = None
 
 
-def configure_environment(cfg, action, args):
+def configure_environment(cfg, action, args, settings=None):
     from .config.k1_rev1.base_env_cfg import validate_imagined_rewards
 
     validate_imagined_rewards(cfg)

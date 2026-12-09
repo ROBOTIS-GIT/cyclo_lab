@@ -16,13 +16,15 @@
 
 """BlinkMimic settings and evaluation for an Isaac tracking run."""
 
-from .evaluation import run_training_probe_if_due as training_probe, write_evaluation_report as evaluate
+from .evaluation import write_evaluation_report as evaluate
+from .training.probe import run_training_probe_if_due as training_probe
 from .training.runner import BlinkCfg, IsaacBlinkMimicRunner as Runner
 
 __all__ = ["Runner", "restore_config", "configure_learner", "configure_environment", "training_probe", "evaluate"]
 
 
-def configure_environment(cfg, action, args):
+def configure_environment(cfg, action, args, settings=None):
+    cfg.commands.reference_trajectory.no_body_cache = settings.no_body_cache if settings is not None else False
     if action != "train" and cfg.events.physics_material:
         cfg.events.physics_material.params["evaluation"] = True
         cfg.events.joint_home_offset_noise = None
@@ -39,6 +41,12 @@ def restore_config(saved):
 
 
 def configure_learner(settings, args, bundle):
+    if settings.eprobe_max < 0:
+        raise ValueError("agent.eprobe_max must be nonnegative (0: no limit)")
+    if settings.eprobe_steps < 1:
+        raise ValueError("agent.eprobe_steps must be positive")
+    if settings.amp not in ("none", "bf16"):
+        raise ValueError("agent.amp must be 'none' or 'bf16'")
     for name in ("pi_opt", "wm_opt"):
         if getattr(settings, name) not in ("adam", "muon"):
             raise ValueError(f"agent.{name} must be 'adam' or 'muon'")

@@ -75,6 +75,9 @@ class MotionLibraryObservationsCfg:
 class MotionLibraryCommandCfg(ReferenceTrajectoryCommandCfg):
     class_type: type = MotionLibraryCommand
     additional_motions: tuple[str, ...] = ()
+    no_body_cache: bool = False
+    # Set by the BlinkMimic eprobe worker: root/joint tensors shared by the training process.
+    shared_reference: str | None = None
     clip_timeout: bool = True
     targets_next_frame: bool = False
 

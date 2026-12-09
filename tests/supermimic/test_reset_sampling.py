@@ -65,3 +65,14 @@ def test_sampler_mode_change_resets_statistics():
     with pytest.warns(UserWarning, match="Sampler mode"):
         MotionLibraryCommand.restore_sampling(target, saved)
     assert not target.sampler.returns.any()
+
+
+def test_partial_probe_decay_matches_one_full_cycle():
+    sampler = command([("a", 301)]).sampler
+    sampler.probe_failures.fill_(10)
+    from cyclo_lab.manager_based.mimic.blinkmimic.core.eprobe import sweep_decay
+    from cyclo_lab.manager_based.mimic.blinkmimic.training.reset_sampling import PROBE_DECAY
+
+    for count in (4, 4, 2):
+        sampler.record_probe([], decay=sweep_decay(PROBE_DECAY, count, 10, True))
+    torch.testing.assert_close(sampler.probe_failures, torch.full_like(sampler.probe_failures, 7))

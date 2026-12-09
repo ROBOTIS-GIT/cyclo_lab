@@ -1,5 +1,16 @@
 # Copyright 2026 ROBOTIS CO., LTD.
-# SPDX-License-Identifier: Apache-2.0
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
 #
 # Authors: Kiwoong Park, Woojae Lee
 # Reset adapted from Cyclo's ReferenceTrajectoryCommand (whole_body_tracking MIT
@@ -13,6 +24,7 @@ from isaaclab.utils.math import quat_from_euler_xyz, quat_mul, sample_uniform
 from cyclo_lab.manager_based.mimic.beyondmimic.mdp.commands import ReferenceTrajectoryCommand
 from cyclo_lab.utils.k1_motion_physics import validate_motion_physics
 from cyclo_lab.utils.k1_kinematics import UrdfKinematics
+from .kinematic_reference import ROOT_BODY, KinematicReference, take_shared_reference
 
 
 def at_motion_end(env, command_name):
@@ -23,6 +35,16 @@ def at_motion_end(env, command_name):
 
 
 class MotionLibraryCommand(ReferenceTrajectoryCommand):
+    def anchor_pos_w_at(self, frames):
+        if self._anchor_is_root:
+            return self.reference.root_state(self._root_id)[0][frames] + self._env.scene.env_origins
+        return super().anchor_pos_w_at(frames)
+
+    def anchor_quat_w_at(self, frames):
+        if self._anchor_is_root:
+            return self.reference.root_state(self._root_id)[1][frames]
+        return super().anchor_quat_w_at(frames)
+
     @property
     def termination_frame_ids(self):
         # Isaac tests for termination before advancing the command. Blink observes
@@ -34,6 +56,23 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
 
     def _load_reference(self, path):
         paths = [path, *getattr(self.cfg, "additional_motions", ())]
+        if self.cfg.shared_reference is not None and not self.cfg.no_body_cache:
+            raise ValueError("A shared reference provides root/joint motion only; set no_body_cache")
+        if self.cfg.no_body_cache:
+            options = dict(
+                urdf=self.robot.cfg.spawn.asset_path, joint_names=self.robot.joint_names,
+                body_names=self.robot.body_names, device=self.device,
+            )
+            if self.cfg.shared_reference is not None:
+                reference = KinematicReference.from_shared(
+                    take_shared_reference(self.cfg.shared_reference), self.tracked_body_ids, **options
+                )
+            else:
+                reference = KinematicReference.from_files(paths, self.tracked_body_ids, **options)
+            self.motion_ends = reference.motion_ends
+            self.motion_contracts = reference.motion_contracts
+            self.root_velocity = reference.root_linear_velocity
+            return reference
         clips = [super(MotionLibraryCommand, self)._load_reference(p) for p in paths]
         if any(float(torch.as_tensor(clip.fps).item()) != 50 for clip in clips):
             raise ValueError("Native tracking requires 50 Hz references")
@@ -170,16 +209,27 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
             self.frame_ids += (self.reset_step != self._env.common_step_counter).long()
         else:
             self.frame_ids += 1
+        if self.cfg.no_body_cache:
+            self.reference.set_current_frames(self.frame_ids)
         return torch.where(self.frame_ids >= self.motion_ends[clip])[0]
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
+        # The root (the anchor tracking_contract requires) is read from the root arrays: the body
+        # cache holds the same values, and FK passes the root state through unchanged, so neither
+        # needs the full body arrays or chain.
+        self._root_id = self.robot.body_names.index(ROOT_BODY)
+        self._anchor_is_root = self.robot_anchor_body_id == self._root_id
+        self._first_body_is_root = self.cfg.body_names[0] == ROOT_BODY
         self.reset_step = torch.full_like(self.frame_ids, -1)
         self.motion_contract = self.motion_contracts[0]
         root_velocity = self.root_velocity
         self.resample_counts = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        if cfg.no_body_cache:
+            self.reference.use_cuda_graph(self.num_envs)
+            return
         ref = self.reference
-        root = self.robot.body_names.index("pelvis")
+        root = self._root_id
         fk = UrdfKinematics(self.robot.cfg.spawn.asset_path, self.robot.joint_names, self.robot.body_names, self.device)
         _, _, link_velocity, angular_velocity = fk(
             ref._body_position_w[:, root],
@@ -220,9 +270,20 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
             self.reset_step[env_ids] = self._env.common_step_counter
             ends = self.motion_ends[torch.bucketize(self.frame_ids[env_ids], self.motion_ends, right=True)]
             self.frame_ids[env_ids] = self.frame_ids[env_ids].minimum(ends - 2)
-        root_pos = self.body_pos_w[env_ids, 0].clone()
-        root_ori = self.body_quat_w[env_ids, 0].clone()
-        root_vel = torch.cat([self.body_lin_vel_w[env_ids, 0], self.body_ang_vel_w[env_ids, 0]], -1)
+        if self.cfg.no_body_cache:
+            self.reference.refresh_current_frames(self.frame_ids, env_ids)
+        if self._first_body_is_root:
+            # Only the reset environments' root, not every environment's tracked bodies.
+            frames = self.frame_ids[env_ids]
+            root_state = self.reference.root_state(self._root_id)
+            position, orientation, linear, angular = (value[frames] for value in root_state)
+            root_pos = position + self._env.scene.env_origins[env_ids]
+            root_ori = orientation
+            root_vel = torch.cat([linear, angular], -1)
+        else:
+            root_pos = self.body_pos_w[env_ids, 0].clone()
+            root_ori = self.body_quat_w[env_ids, 0].clone()
+            root_vel = torch.cat([self.body_lin_vel_w[env_ids, 0], self.body_ang_vel_w[env_ids, 0]], -1)
         keys = ("x", "y", "z", "roll", "pitch", "yaw")
         ranges = torch.tensor(
             [self.cfg.reset_pose_noise.get(k, (0.0, 0.0)) for k in keys],
@@ -252,3 +313,5 @@ class MotionLibraryCommand(ReferenceTrajectoryCommand):
         self.robot.write_root_link_velocity_to_sim_index(root_velocity=root_vel, env_ids=env_ids)
         if getattr(self.cfg, "targets_next_frame", False):
             self.frame_ids[env_ids] += 1
+            if self.cfg.no_body_cache:
+                self.reference.refresh_current_frames(self.frame_ids, env_ids)
