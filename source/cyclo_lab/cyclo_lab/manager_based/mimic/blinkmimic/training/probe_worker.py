@@ -57,8 +57,10 @@ def load_policy_bytes(data, device):
     return torch.load(io.BytesIO(data), map_location=device, weights_only=True)
 
 
-def physics_launch_options(env_cfg):
-    """The worker's --physics/--nccdmax for the training environment's backend."""
+def worker_launch_options(env_cfg):
+    """The worker's --device/--physics/--nccdmax for the training environment. The device must
+    match, since the shared motion tensors stay on the training process's GPU."""
+    device = ["--device", str(env_cfg.sim.device)]
     solver = getattr(env_cfg.sim.physics, "solver_cfg", None)
     try:
         from isaaclab_newton.physics import MJWarpSolverCfg
@@ -66,8 +68,8 @@ def physics_launch_options(env_cfg):
         MJWarpSolverCfg = ()
     if isinstance(solver, MJWarpSolverCfg):
         nccdmax = getattr(solver, "nccdmax", None)
-        return ["--physics", "newton_mjwarp", *(["--nccdmax", str(nccdmax)] if nccdmax else [])]
-    return ["--physics", "isaacsim_physx"]
+        return [*device, "--physics", "newton_mjwarp", *(["--nccdmax", str(nccdmax)] if nccdmax else [])]
+    return [*device, "--physics", "isaacsim_physx"]
 
 
 def kill_with_parent():

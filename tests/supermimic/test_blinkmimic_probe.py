@@ -328,3 +328,20 @@ def test_async_budget_launches_steps_and_applies_after_the_last_launch():
         budget.begin(1201, 45)
     with pytest.raises(ValueError):
         AsyncSweepBudget(0)
+
+
+def test_worker_launches_on_the_training_device_and_backend():
+    from isaaclab_newton.physics import MJWarpSolverCfg
+
+    from cyclo_lab.manager_based.mimic.blinkmimic.training.probe_worker import worker_launch_options
+    from cyclo_lab.utils.newton_ccd import LimitedCCDSolverCfg
+
+    def env_cfg(device, solver):
+        return SimpleNamespace(sim=SimpleNamespace(device=device, physics=SimpleNamespace(solver_cfg=solver)))
+
+    # Shared motion tensors stay on the training GPU, so the worker must start there too.
+    assert worker_launch_options(env_cfg("cuda:1", None)) == ["--device", "cuda:1", "--physics", "isaacsim_physx"]
+    assert worker_launch_options(env_cfg("cuda:0", MJWarpSolverCfg())) == [
+        "--device", "cuda:0", "--physics", "newton_mjwarp"]
+    assert worker_launch_options(env_cfg("cuda:1", LimitedCCDSolverCfg(nccdmax=32))) == [
+        "--device", "cuda:1", "--physics", "newton_mjwarp", "--nccdmax", "32"]

@@ -35,7 +35,7 @@ import torch
 from ..core.eprobe import sweep_decay
 from ..core.sampling_bins import ProbeCycle
 from ..evaluation import PROBE_TILE_FRAMES, evaluation_segments
-from .probe_worker import ProbeWorkerProcess, physics_launch_options, policy_bytes
+from .probe_worker import ProbeWorkerProcess, worker_launch_options, policy_bytes
 from .reset_sampling import PROBE_DECAY
 
 
@@ -125,7 +125,7 @@ class TrainingProbe:
         worlds = probe_world_count(ends, runner.cfg.eprobe_max)
         worker = ProbeWorkerProcess(
             shared_payload(runner), task=task, motions=motions, num_worlds=worlds,
-            launch_options=physics_launch_options(runner.bridge.env.cfg), log_path=Path(output) / "eprobe_worker.log",
+            launch_options=worker_launch_options(runner.bridge.env.cfg), log_path=Path(output) / "eprobe_worker.log",
         )
         print(f"[INFO] Launching eprobe worker: {worlds} evaluation worlds, log {worker.log_path}", flush=True)
         return cls(runner, worker=worker)
