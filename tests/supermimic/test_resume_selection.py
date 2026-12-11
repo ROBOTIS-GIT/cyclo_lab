@@ -13,9 +13,9 @@ from cyclo_lab.manager_based.mimic._shared import motion_tracker as tracker
 @pytest.mark.parametrize("action", ["train", "play"])
 @pytest.mark.parametrize("multiple", [False, True])
 def test_motion_file_preserves_trailing_overrides(action, multiple):
-    motions = ["source/cyclo_lab/data/motions/K1_rev2/dance2/dance2.npz"]
+    motions = ["source/cyclo_lab/data/motions/K1_rev3/dance2/dance2.npz"]
     if multiple:
-        motions.append("source/cyclo_lab/data/motions/K1_rev2/dance1/dance1.npz")
+        motions.append("source/cyclo_lab/data/motions/K1_rev3/dance1/dance1.npz")
     overrides = ["physics=newton_mjwarp", "agent.wm.batch_size=32"]
     args, remaining = tracker.parse_cli(action, ["--motion-file", *motions, *overrides])
     assert args.motion_file == [Path(motion) for motion in motions]
@@ -90,8 +90,8 @@ def test_world_model_initialization_preserves_new_actor_width(blink):
 
 
 @pytest.mark.parametrize("family,task", [
-    ("blinkmimic", "Cyclo-BlinkMimic-K1-Rev2-001"),
-    ("supermimic", "Cyclo-SuperMimic-GenCoord-K1-Rev2-001"),
+    ("blinkmimic", "Cyclo-BlinkMimic-K1-Rev3-001"),
+    ("supermimic", "Cyclo-SuperMimic-GenCoord-K1-Rev3-001"),
 ])
 def test_resume_preserves_explicit_agent_overrides(family, task):
     from dataclasses import asdict
