@@ -6,7 +6,7 @@ Changelog for package cyclo_lab
 ------------------
 * Added the OMX-F follower arm asset (OMX.usd) and OMX_CFG, converted from the official ROBOTIS open_manipulator description.
 * Joint limits follow the follower servo settings, and the gripper jaws use convex decomposition so objects fit between them.
-* Drive gains are provisional and will be tuned against the real arm.
+* Drive gains are fitted to teleop recordings of the real arm, with gravity on so the arm sags like the real one.
 * Contributors: Sunghyun Park
 
 3.2.2 (2026-12-09)

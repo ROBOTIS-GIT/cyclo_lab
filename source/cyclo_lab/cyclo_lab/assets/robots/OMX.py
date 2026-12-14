@@ -24,7 +24,8 @@ OMX_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=f"{CYCLO_LAB_ASSETS_DATA_DIR}/robots/OMX/OMX.usd",
         rigid_props=sim_utils.RigidBodyPropertiesCfg(
-            disable_gravity=True,
+            # Gravity on: the follower servos have no I gain (omx_f.ros2_control.xacro), so the real arm sags.
+            disable_gravity=False,
             max_depenetration_velocity=5.0,
         ),
         articulation_props=sim_utils.ArticulationRootPropertiesCfg(
@@ -48,7 +49,8 @@ OMX_CFG = ArticulationCfg(
     ),
     # Effort limits are DYNAMIXEL stall torques: XL430-W250-T 1.5 N*m at 12 V, XL330-M288-T 0.52 N*m at 5 V.
     # Velocity limits follow the OMX-F URDF (4.8 rad/s).
-    # Stiffness and damping start from OMY.py; they are not identified on the real OMX yet.
+    # Stiffness and damping were fitted on the real OMX: teleop recordings (2026-12-14) replayed in Isaac Lab.
+    # Damping / stiffness 0.1 gives the follower's delay of about 0.1 s.
     # OMX.usd stores the same drive values, so the USD behaves the same when it is used on its own.
     # Joint limits in OMX.usd: joint2-5 use the follower servo position limits (omx_f.ros2_control.xacro);
     # joint1 keeps the URDF +-360 deg (multi-turn servo, no position limit); gripper 0-100 deg.
@@ -57,15 +59,15 @@ OMX_CFG = ArticulationCfg(
             joint_names_expr=["joint[1-3]"],
             joint_velocity_limit=4.8,
             joint_effort_limit=1.5,
-            stiffness=120.0,
-            damping=4.0,
+            stiffness=10.0,
+            damping=1.0,
         ),
         "XL330": ImplicitActuatorCfg(
             joint_names_expr=["joint[4-5]"],
             joint_velocity_limit=4.8,
             joint_effort_limit=0.52,
-            stiffness=120.0,
-            damping=4.0,
+            stiffness=10.0,
+            damping=1.0,
         ),
         # Gripper jaws: link6 is the motorized jaw (gripper_joint_1, DYNAMIXEL ID 16), link7 the gear jaw following it.
         # Gripper torque is bounded by the follower Current Limit (600 mA x 0.354 N*m/A).
@@ -73,8 +75,8 @@ OMX_CFG = ArticulationCfg(
             joint_names_expr=["gripper_joint_1"],
             joint_velocity_limit=4.8,
             joint_effort_limit=0.21,
-            stiffness=100.0,
-            damping=4.0,
+            stiffness=10.0,
+            damping=0.75,
         ),
         # gripper_joint_2 follows gripper_joint_1 through the PhysX mimic joint authored in OMX.usd.
         "gripper_passive": ImplicitActuatorCfg(
