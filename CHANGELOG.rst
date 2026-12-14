@@ -2,6 +2,13 @@
 Changelog for package cyclo_lab
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+3.2.3 (2026-12-11)
+------------------
+* Added the OMX-F follower arm asset (OMX.usd) and OMX_CFG, converted from the official ROBOTIS open_manipulator description.
+* Joint limits follow the follower servo settings, and the gripper jaws use convex decomposition so objects fit between them.
+* Drive gains are fitted to teleop recordings of the real arm, with gravity on so the arm sags like the real one.
+* Contributors: Sunghyun Park
+
 3.2.2 (2026-12-09)
 ------------------
 * Improved BlinkMimic training speed and GPU memory usage for large motion libraries.
