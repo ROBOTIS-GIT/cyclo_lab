@@ -56,9 +56,9 @@ def test_shared_reference_uses_producer_tensors_without_copies():
         FIELDS, register_shared_reference, shared_reference_payload, take_shared_reference,
     )
 
-    root = REPO_ROOT / "source/cyclo_lab/data/motions/K1_rev2"
+    root = REPO_ROOT / "source/cyclo_lab/data/motions/K1_rev3"
     paths = [root / f"dance{i}/dance{i}.npz" for i in (1, 2)]
-    urdf = REPO_ROOT / "third_party/ai_sapiens/ai_sapiens_description/urdf/k1_rev2/k1.urdf"
+    urdf = REPO_ROOT / "third_party/ai_sapiens/ai_sapiens_description/urdf/k1_rev3/k1.urdf"
     with np.load(paths[0]) as data:
         joints, bodies = data["joint_names"].tolist(), data["body_names"].tolist()
     tracked = [bodies.index(name) for name in ("pelvis", "left_ankle_roll_link")]
@@ -203,8 +203,8 @@ def test_command_shares_fk_without_changing_targets_metrics_or_resets(rev, targe
 def test_root_reads_equal_body_arrays_and_fk(no_body_cache):
     from cyclo_lab.manager_based.mimic.beyondmimic.mdp.commands import ReferenceTrajectoryCommand
 
-    path = REPO_ROOT / "source/cyclo_lab/data/motions/K1_rev2/dance1/dance1.npz"
-    urdf = REPO_ROOT / "third_party/ai_sapiens/ai_sapiens_description/urdf/k1_rev2/k1.urdf"
+    path = REPO_ROOT / "source/cyclo_lab/data/motions/K1_rev3/dance1/dance1.npz"
+    urdf = REPO_ROOT / "third_party/ai_sapiens/ai_sapiens_description/urdf/k1_rev3/k1.urdf"
     with np.load(path) as data:
         joints, bodies = data["joint_names"].tolist(), data["body_names"].tolist()
     tracked = [bodies.index(name) for name in ("pelvis", "left_ankle_roll_link", "torso_link")]
@@ -236,7 +236,7 @@ def test_newton_capacity_keeps_other_physics_settings_and_physx_rejects_it(monke
     from isaaclab_newton.physics.mjwarp_manager import NewtonMJWarpManager
     from cyclo_lab.utils.newton_ccd import LimitedCCDManager
 
-    task = "Cyclo-BlinkMimic-K1-Rev2-001"
+    task = "Cyclo-BlinkMimic-K1-Rev3-001"
     env, _ = resolve_task_config(task, "learner_cfg_entry_point", overrides=["physics=newton_mjwarp"])
     original = vars(env.sim.physics.solver_cfg).copy()
     assert "nccdmax" not in original
@@ -264,7 +264,7 @@ def test_cli_current_options_reach_environment_and_learner():
 
     args, overrides = parse_cli("play", ["--nccdmax", "32", "agent.no_body_cache=true",
                                          "agent.critic_value_cap=true"], family="blinkmimic")
-    env, cfg = resolve_task_config("Cyclo-BlinkMimic-K1-Rev2-001", "learner_cfg_entry_point", overrides=overrides)
+    env, cfg = resolve_task_config("Cyclo-BlinkMimic-K1-Rev3-001", "learner_cfg_entry_point", overrides=overrides)
     cfg = resolve_learner(cfg, args, None, experiment, overrides=overrides, training=False)
     experiment.configure_environment(env, "play", args, cfg)
     assert env.commands.reference_trajectory.no_body_cache is True and args.nccdmax == 32
@@ -309,9 +309,9 @@ assert 'isaaclab_newton.physics.mjwarp_manager' not in sys.modules
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs need a GPU")
 def test_cuda_graph_fk_equals_eager_and_keeps_other_batches_eager():
-    root = REPO_ROOT / "source/cyclo_lab/data/motions/K1_rev2"
+    root = REPO_ROOT / "source/cyclo_lab/data/motions/K1_rev3"
     paths = [root / f"dance{i}/dance{i}.npz" for i in (1, 2)]
-    urdf = REPO_ROOT / "third_party/ai_sapiens/ai_sapiens_description/urdf/k1_rev2/k1.urdf"
+    urdf = REPO_ROOT / "third_party/ai_sapiens/ai_sapiens_description/urdf/k1_rev3/k1.urdf"
     with np.load(paths[0]) as data:
         joints, bodies = data["joint_names"].tolist(), data["body_names"].tolist()
     tracked = [bodies.index(name) for name in ("pelvis", "left_ankle_roll_link")]

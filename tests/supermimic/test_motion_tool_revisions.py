@@ -17,9 +17,10 @@ TOOLS = Path(__file__).resolve().parents[2] / "scripts/tools/motion"
     ("replay_npz", "ReplaySceneCfg"),
 ])
 @pytest.mark.parametrize("options,expected", [
-    ([], "k1_rev2"),
+    ([], "k1_rev3"),
     (["--robot", "k1_rev1"], "k1_rev1"),
     (["--robot", "k1_rev2"], "k1_rev2"),
+    (["--robot", "k1_rev3"], "k1_rev3"),
 ])
 def test_motion_tool_selects_robot(monkeypatch, script, scene, options, expected):
     from isaaclab.app import AppLauncher

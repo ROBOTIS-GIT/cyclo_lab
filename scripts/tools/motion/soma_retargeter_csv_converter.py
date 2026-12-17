@@ -27,12 +27,12 @@ degrees. The default FPS conversion is 30 Hz input to 50 Hz output.
 Example:
     ./third_party/IsaacLab/isaaclab.sh -p scripts/tools/motion/soma_retargeter_csv_converter.py \
         -f /path/to/dance1_soma.csv \
-        --output_name source/cyclo_lab/data/motions/K1_rev2/dance1/dance1.npz \
+        --output_name source/cyclo_lab/data/motions/K1_rev3/dance1/dance1.npz \
         --viz none
 
 This writes:
-    source/cyclo_lab/data/motions/K1_rev2/dance1/dance1.csv
-    source/cyclo_lab/data/motions/K1_rev2/dance1/dance1.npz
+    source/cyclo_lab/data/motions/K1_rev3/dance1/dance1.csv
+    source/cyclo_lab/data/motions/K1_rev3/dance1/dance1.npz
 
 If ``--output_name`` is omitted, the exported CSV and NPZ use the
 ``<input_stem>_converted`` stem so the source CSV is preserved.
@@ -92,7 +92,7 @@ SOMA_REQUIRED_COLUMNS = ["Frame", *SOMA_ROOT_POSITION_COLUMNS, *SOMA_ROOT_EULER_
 
 
 parser = argparse.ArgumentParser(description="Convert Soma retargeter CSV to K1 motion CSV plus NPZ.")
-parser.add_argument("--robot", choices=("k1_rev1", "k1_rev2"), default="k1_rev2", help="K1 robot revision (default: k1_rev2).")
+parser.add_argument("--robot", choices=("k1_rev1", "k1_rev2", "k1_rev3"), default="k1_rev3", help="K1 robot revision (default: k1_rev3).")
 parser.add_argument("--input_file", "-f", type=str, required=True, help="Input Soma retargeter CSV.")
 parser.add_argument("--input_fps", type=int, default=30, help="FPS of the input CSV.")
 parser.add_argument("--output_fps", type=int, default=50, help="FPS of the exported CSV/NPZ.")
@@ -183,6 +183,13 @@ from isaaclab.utils.math import (
 
 from cyclo_lab.assets.robots.K1_rev1 import K1_REV1_INERTIA_TUNED_CFG
 from cyclo_lab.assets.robots.K1_rev2 import K1_REV2_INERTIA_TUNED_CFG
+from cyclo_lab.assets.robots.K1_rev3 import K1_REV3_INERTIA_TUNED_CFG
+
+K1_ROBOTS = {
+    "k1_rev1": K1_REV1_INERTIA_TUNED_CFG,
+    "k1_rev2": K1_REV2_INERTIA_TUNED_CFG,
+    "k1_rev3": K1_REV3_INERTIA_TUNED_CFG,
+}
 
 
 @configclass
@@ -197,9 +204,7 @@ class ReplayMotionsSceneCfg(InteractiveSceneCfg):
             texture_file=f"{ISAAC_NUCLEUS_DIR}/Materials/Textures/Skies/PolyHaven/kloofendal_43d_clear_puresky_4k.hdr",
         ),
     )
-    robot: ArticulationCfg = (
-        K1_REV2_INERTIA_TUNED_CFG if args_cli.robot == "k1_rev2" else K1_REV1_INERTIA_TUNED_CFG
-    ).replace(prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = K1_ROBOTS[args_cli.robot].replace(prim_path="{ENV_REGEX_NS}/Robot")
 
 
 class MotionLoader:

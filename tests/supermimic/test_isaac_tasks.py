@@ -63,11 +63,11 @@ def test_motion_library_tasks_do_not_inherit_beyondmimic_task_defaults(task):
     "Cyclo-SuperMimic-GenCoord-K1-Rev1-001",
     "Cyclo-SuperMimic-MaxCoord-K1-Rev1-001",
 ])
-def test_rev2_selects_own_robot_and_motion_files(rev1_task):
+def test_each_revision_selects_own_robot_and_motion_files(rev1_task):
     from importlib import import_module
     from pathlib import Path
 
-    for revision in (2, 1):
+    for revision in (3, 2, 1):
         task = rev1_task.replace("Rev1", f"Rev{revision}")
         entry = gym.spec(task).kwargs["env_cfg_entry_point"]
         module, name = entry.split(":")

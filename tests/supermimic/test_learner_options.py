@@ -21,12 +21,12 @@ def test_blinkmimic_resume_restores_optimizer_choices(world_only):
 
 
 @pytest.mark.parametrize("family,task,obsolete", [
-    (blinkmimic, "Cyclo-BlinkMimic-K1-Rev2-001", "history_length"),
-    (blinkmimic, "Cyclo-BlinkMimic-K1-Rev2-001", "structured_dynamics"),
-    (blinkmimic, "Cyclo-BlinkMimic-K1-Rev2-001", "batch_size"),
-    (supermimic, "Cyclo-SuperMimic-GenCoord-K1-Rev2-001", "hidden"),
-    (supermimic, "Cyclo-SuperMimic-GenCoord-K1-Rev2-001", "horizon"),
-    (supermimic, "Cyclo-SuperMimic-GenCoord-K1-Rev2-001", "wm.batch"),
+    (blinkmimic, "Cyclo-BlinkMimic-K1-Rev3-001", "history_length"),
+    (blinkmimic, "Cyclo-BlinkMimic-K1-Rev3-001", "structured_dynamics"),
+    (blinkmimic, "Cyclo-BlinkMimic-K1-Rev3-001", "batch_size"),
+    (supermimic, "Cyclo-SuperMimic-GenCoord-K1-Rev3-001", "hidden"),
+    (supermimic, "Cyclo-SuperMimic-GenCoord-K1-Rev3-001", "horizon"),
+    (supermimic, "Cyclo-SuperMimic-GenCoord-K1-Rev3-001", "wm.batch"),
 ])
 def test_obsolete_or_unknown_learner_options_are_not_silently_ignored(family, task, obsolete):
     from isaaclab_tasks.utils import resolve_task_config
@@ -44,12 +44,12 @@ def test_combined_learning_switches_are_removed(option):
 
 
 @pytest.mark.parametrize("family,task,overrides", [
-    (blinkmimic, "Cyclo-BlinkMimic-K1-Rev2-001", [
+    (blinkmimic, "Cyclo-BlinkMimic-K1-Rev3-001", [
         "agent.wm_batch=7", "agent.pi_batch=4", "agent.enc_hidden=[16,12]",
         "agent.dec_hidden=[24,8]", "agent.wm_hidden=[32,16]",
         "agent.pi_opt=adam", "agent.wm_opt=adam",
     ]),
-    (supermimic, "Cyclo-SuperMimic-GenCoord-K1-Rev2-001", [
+    (supermimic, "Cyclo-SuperMimic-GenCoord-K1-Rev3-001", [
         "agent.wm.batch_size=7", "agent.policy.batch_size=4",
         "agent.actor_hidden_dims=[16,12]", "agent.critic_hidden_dims=[24,8]",
         "agent.dynamics_hidden_dims=[32,16]",

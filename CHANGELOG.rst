@@ -2,6 +2,11 @@
 Changelog for package cyclo_lab
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+3.3.0 (2026-12-11)
+------------------
+* Added K1 Rev.3 tasks and motions for Velocity, BeyondMimic, SuperMimic, and BlinkMimic.
+* Contributors: Kiwoong Park
+
 3.2.2 (2026-12-09)
 ------------------
 * Improved BlinkMimic training speed and GPU memory usage for large motion libraries.

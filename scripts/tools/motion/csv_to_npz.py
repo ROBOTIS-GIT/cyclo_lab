@@ -19,7 +19,7 @@
 """Replay a K1 23-DoF motion CSV and export converted CSV plus NPZ.
 
 The K1 CSV contains a root pose (3 position + 4 quaternion columns) followed by
-23 joint positions. The default robot is K1 Rev.2. Use --robot k1_rev1 for Rev.1.
+23 joint positions. The default robot is K1 Rev.3. Use --robot k1_rev1 or k1_rev2 for older revisions.
 
 Example:
     ./third_party/IsaacLab/isaaclab.sh -p scripts/tools/motion/csv_to_npz.py \
@@ -74,7 +74,7 @@ K1_MOTION_CSV_JOINT_NAMES = [
 
 parser = argparse.ArgumentParser(description="Replay K1 motion CSV and export converted CSV plus NPZ.")
 parser.add_argument("--input_file", "-f", type=str, required=True, help="Input K1 motion CSV.")
-parser.add_argument("--robot", choices=("k1_rev1", "k1_rev2"), default="k1_rev2", help="K1 robot revision (default: k1_rev2).")
+parser.add_argument("--robot", choices=("k1_rev1", "k1_rev2", "k1_rev3"), default="k1_rev3", help="K1 robot revision (default: k1_rev3).")
 parser.add_argument("--input_fps", type=int, default=50, help="FPS of the input CSV.")
 parser.add_argument("--output_fps", type=int, default=50, help="FPS of the exported CSV/NPZ.")
 parser.add_argument(
@@ -143,6 +143,13 @@ from isaaclab.utils.math import axis_angle_from_quat, quat_conjugate, quat_mul, 
 
 from cyclo_lab.assets.robots.K1_rev1 import K1_REV1_INERTIA_TUNED_CFG
 from cyclo_lab.assets.robots.K1_rev2 import K1_REV2_INERTIA_TUNED_CFG
+from cyclo_lab.assets.robots.K1_rev3 import K1_REV3_INERTIA_TUNED_CFG
+
+K1_ROBOTS = {
+    "k1_rev1": K1_REV1_INERTIA_TUNED_CFG,
+    "k1_rev2": K1_REV2_INERTIA_TUNED_CFG,
+    "k1_rev3": K1_REV3_INERTIA_TUNED_CFG,
+}
 
 
 @configclass
@@ -157,9 +164,7 @@ class ReplayMotionsSceneCfg(InteractiveSceneCfg):
             texture_file=f"{ISAAC_NUCLEUS_DIR}/Materials/Textures/Skies/PolyHaven/kloofendal_43d_clear_puresky_4k.hdr",
         ),
     )
-    robot: ArticulationCfg = (
-        K1_REV2_INERTIA_TUNED_CFG if args_cli.robot == "k1_rev2" else K1_REV1_INERTIA_TUNED_CFG
-    ).replace(prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = K1_ROBOTS[args_cli.robot].replace(prim_path="{ENV_REGEX_NS}/Robot")
 
 
 class MotionLoader:
