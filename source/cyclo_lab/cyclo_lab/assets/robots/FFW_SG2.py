@@ -64,8 +64,8 @@ FFW_SG2_CFG = ArticulationCfg(
             # Right arm joints
             **{f"arm_r_joint{i + 1}": 0.0 for i in range(7)},
             # Left and right gripper joints
-            **{f"gripper_l_joint{i + 1}": 0.0 for i in range(4)},
-            **{f"gripper_r_joint{i + 1}": 0.0 for i in range(4)},
+            **{f"gripper_l_joint{i + 1}": 0.0 for i in range(6)},
+            **{f"gripper_r_joint{i + 1}": 0.0 for i in range(6)},
             # Head joints
             "head_joint1": 0.0,
             "head_joint2": 0.0,
@@ -140,7 +140,7 @@ FFW_SG2_CFG = ArticulationCfg(
             damping=4.0,
         ),
         "gripper_passive": ImplicitActuatorCfg(
-            joint_names_expr=["gripper_l_joint[2-4]", "gripper_r_joint[2-4]"],
+            joint_names_expr=["gripper_l_joint[2-6]", "gripper_r_joint[2-6]"],
             joint_velocity_limit=10.0,
             joint_effort_limit=1.0,
             stiffness=0.0,

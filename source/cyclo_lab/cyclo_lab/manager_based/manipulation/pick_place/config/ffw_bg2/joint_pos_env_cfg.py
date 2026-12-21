@@ -107,9 +107,9 @@ class PickPlaceFFWBG2EnvCfg(PickPlaceEnvCfg):
         )
         self.actions.gripper_action = mdp.BinaryJointPositionActionCfg(
             asset_name="robot",
-            joint_names=["gripper_r_joint[1-4]"],
+            joint_names=["gripper_r_joint[1-6]"],
             open_command_expr={"gripper_r_joint.*": 0.0},
-            close_command_expr={"gripper_r_joint.*": 1.0},
+            close_command_expr={"gripper_r_joint[1346]": 1.0, "gripper_r_joint[25]": -1.0},
         )
         self.scene.right_wrist_cam = CameraCfg(
             prim_path="{ENV_REGEX_NS}/Robot/ffw_bg2_follower/right_arm/arm_r_link7/camera_r_bottom_screw_frame/camera_r_link/right_wrist_cam",

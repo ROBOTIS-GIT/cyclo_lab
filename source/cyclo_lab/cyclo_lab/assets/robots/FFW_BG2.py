@@ -47,8 +47,8 @@ FFW_BG2_CFG = ArticulationCfg(
             **{f"arm_r_joint{i + 1}": 0.0 for i in range(7)},
 
             # Left and right gripper joints
-            **{f"gripper_l_joint{i + 1}": 0.0 for i in range(4)},
-            **{f"gripper_r_joint{i + 1}": 0.0 for i in range(4)},
+            **{f"gripper_l_joint{i + 1}": 0.0 for i in range(6)},
+            **{f"gripper_r_joint{i + 1}": 0.0 for i in range(6)},
 
             # Head joints
             **{f"head_joint{i + 1}": 0.0 for i in range(2)},
@@ -105,10 +105,10 @@ FFW_BG2_CFG = ArticulationCfg(
             damping=4.0,
         ),
         "gripper_slave": ImplicitActuatorCfg(
-            joint_names_expr=["gripper_l_joint[2-4]", "gripper_r_joint[2-4]"],
+            joint_names_expr=["gripper_l_joint[2-6]", "gripper_r_joint[2-6]"],
             joint_effort_limit=20.0,
-            stiffness=2.0,
-            damping=0.5,
+            stiffness=0.0,
+            damping=0.0,
         ),
 
         # Actuators for head joints
@@ -124,3 +124,5 @@ FFW_BG2_CFG = ArticulationCfg(
 
 FFW_BG2_WITHOUT_MIMIC_CFG = deepcopy(FFW_BG2_CFG)
 FFW_BG2_WITHOUT_MIMIC_CFG.spawn.usd_path = f'{CYCLO_LAB_ASSETS_DATA_DIR}/robots/FFW/FFW_BG2_without_mimic.usd'
+FFW_BG2_WITHOUT_MIMIC_CFG.actuators["gripper_slave"].stiffness = 2.0
+FFW_BG2_WITHOUT_MIMIC_CFG.actuators["gripper_slave"].damping = 0.5
