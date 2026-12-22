@@ -40,12 +40,12 @@ class FFWBG2ReachEnvCfg(ReachEnvCfg):
         self.events.reset_robot_joints.params["position_range"] = (0.0, 0.0)
 
         # Reward configuration: set correct end-effector body
-        ee_link_l = "gripper_l_rh_p12_rn_l2"
+        ee_link_l = "gripper_l_rh_p12_rn_l_finger"
         self.rewards.end_effector_position_tracking_left.params["asset_cfg"].body_names = [ee_link_l]
         self.rewards.end_effector_position_tracking_fine_grained_left.params["asset_cfg"].body_names = [ee_link_l]
         self.rewards.end_effector_orientation_tracking_left.params["asset_cfg"].body_names = [ee_link_l]
 
-        ee_link_r = "gripper_r_rh_p12_rn_r2"
+        ee_link_r = "gripper_r_rh_p12_rn_r_finger"
         self.rewards.end_effector_position_tracking_right.params["asset_cfg"].body_names = [ee_link_r]
         self.rewards.end_effector_position_tracking_fine_grained_right.params["asset_cfg"].body_names = [ee_link_r]
         self.rewards.end_effector_orientation_tracking_right.params["asset_cfg"].body_names = [ee_link_r]
