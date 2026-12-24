@@ -2,6 +2,14 @@
 Changelog for package cyclo_lab
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+3.4.0 (2026-12-24)
+------------------
+* Updated the AI WORKER SG2 and BG2 grippers from four to six joints per hand.
+  Hard tips remain the default. Separate soft-tip USD assets are available for both models.
+* Restored mimic joint compliance on the standard and soft-tip grippers to improve grasp stability.
+* Updated BG2 Pick & Place gripper commands and Reach fingertip names for the new linkage.
+* Contributors: Doyeon Lee, Taehyeong Kim
+
 3.3.0 (2026-12-11)
 ------------------
 * Added K1 Rev.3 tasks and motions for Velocity, BeyondMimic, SuperMimic, and BlinkMimic.
