@@ -58,6 +58,9 @@ _build
 **/logs/*
 **/recordings/*
 
+# MimicNow motion libraries
+.mimicnow-data/
+
 # Pre-Trained Checkpoints
 /.pretrained_checkpoints/
 

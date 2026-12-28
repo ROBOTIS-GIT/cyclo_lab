@@ -27,6 +27,7 @@ def select_algorithm(algorithm, task):
         "velocity": ("Cyclo-Velocity-",),
         "blinkmimic": ("Cyclo-BlinkMimic-",),
         "supermimic": ("Cyclo-SuperMimic-",),
+        "mimicnow": ("Cyclo-MimicNow-",),
         "beyondmimic": ("Cyclo-BeyondMimic-",),
     }
     family = next((family for family, names in prefixes.items() if task and task.startswith(names)), None)
@@ -39,7 +40,7 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__, add_help=False, allow_abbrev=False)
     parser.add_argument("action", choices=("train", "play"))
-    parser.add_argument("--algorithm", "--method", choices=("blinkmimic", "supermimic", "beyondmimic"))
+    parser.add_argument("--algorithm", "--method", choices=("blinkmimic", "supermimic", "mimicnow", "beyondmimic"))
     parser.add_argument("--task", help="Registered Cyclo task; may also follow the action as a positional ID")
     if not argv or all(arg in ("--help", "-h", "train", "play") for arg in argv):
         parser.print_help()
@@ -57,8 +58,11 @@ def main(argv=None):
     except ValueError as error:
         parser.error(str(error))
 
-    if algorithm in ("blinkmimic", "supermimic"):
-        from cyclo_lab.manager_based.mimic._shared.motion_tracker import main as track
+    if algorithm in ("blinkmimic", "supermimic", "mimicnow"):
+        if algorithm == "mimicnow":
+            from cyclo_lab.manager_based.mimic.mimicnow.motion_tracker import main as track
+        else:
+            from cyclo_lab.manager_based.mimic._shared.motion_tracker import main as track
 
         if args.action == "train":
             sys.path.insert(0, str(Path(__file__).resolve().parents[2]))

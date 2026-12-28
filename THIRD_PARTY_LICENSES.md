@@ -75,6 +75,21 @@ ROBOTIS added numerical reference verification and fixed-link COM aggregation;
 the values were not fitted to motion data. This is asset provenance, not a source
 of SuperMimic algorithm changes.
 
+## MimicNow
+
+`source/cyclo_lab/cyclo_lab/manager_based/mimic/mimicnow/core` contains code adapted from the Apache-2.0 project
+[wangyenjen/MimicNow](https://github.com/wangyenjen/MimicNow) at `5b88138`. Its Apache License 2.0 is retained at
+[LICENSE.mimicnow](source/cyclo_lab/cyclo_lab/manager_based/mimic/mimicnow/LICENSE.mimicnow). Each adapted file names
+its source and the retained license in its license header. The directory is the same as
+`source/tasks/mimicnow/core` of Cyclo MJLab.
+
+The adaptation replaces the Unitree G1 with the 23-DoF K1 (joints, tracked bodies, motors, mirror maps, self-collision
+pairs), separates the simulator behind `core/env.py`, reads motion libraries written by `prepare.py`, and fits the gap
+networks of `tools/fit_leg_gap.py` and `tools/fit_body_gaps.py` for the task's robot model. The other files of the
+`mimicnow` directory are ROBOTIS code.
+
+No motion library, trained weight or exported model of MimicNow is distributed.
+
 ## BlinkMimic
 
 The native Isaac adapter uses Fuyi Chen's BlinkMimic actor, critic, world model,

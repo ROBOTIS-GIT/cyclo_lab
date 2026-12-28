@@ -85,7 +85,8 @@ def write_export_notices(directory, family, actor_export):
     licenses = directory / "licenses"
     licenses.mkdir(exist_ok=True)
     copyfile(REPO_ROOT / "LICENSE", licenses / "Cyclo-Lab-LICENSE.txt")
-    copyfile(vendor / "LICENSE", licenses / f"{family}-LICENSE.txt")
-    source, name = actor_export.dependency_notice(vendor)
-    copyfile(source, licenses / name)
+    copyfile(getattr(actor_export, "LICENSE_FILE", vendor / "LICENSE"), licenses / f"{family}-LICENSE.txt")
+    if hasattr(actor_export, "dependency_notice"):
+        source, name = actor_export.dependency_notice(vendor)
+        copyfile(source, licenses / name)
     copyfile(REPO_ROOT / "THIRD_PARTY_LICENSES.md", directory / "NOTICE.txt")

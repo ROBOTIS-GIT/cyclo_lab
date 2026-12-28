@@ -2,6 +2,12 @@
 Changelog for package cyclo_lab
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+3.5.0 (2026-12-28)
+------------------
+* Added MimicNow tasks for K1 Rev.1, Rev.2 and Rev.3 on Newton MJWarp: world-model motion tracking within a wall-clock budget, with training, playback, clip evaluation and ONNX export in the BlinkMimic deployment contract.
+* Added the MimicNow learner adapted from wangyenjen/MimicNow (``mimic/mimicnow/core``) with its Apache-2.0 license.
+* Contributors: Eunsung Kim
+
 3.4.0 (2026-12-24)
 ------------------
 * Updated the AI WORKER SG2 and BG2 grippers from four to six joints per hand.

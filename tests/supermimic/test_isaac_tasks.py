@@ -43,6 +43,7 @@ def test_new_task_does_not_mutate_existing_beyondmimic_config():
 
 
 @pytest.mark.parametrize("task", [
+    "Cyclo-MimicNow-K1-Rev1-001",
     "Cyclo-BlinkMimic-K1-Rev1-001",
     "Cyclo-SuperMimic-GenCoord-K1-Rev1-001",
     "Cyclo-SuperMimic-MaxCoord-K1-Rev1-001",
@@ -59,6 +60,7 @@ def test_motion_library_tasks_do_not_inherit_beyondmimic_task_defaults(task):
     "Cyclo-Velocity-Flat-K1-Rev1-v0",
     "Cyclo-BeyondMimic-K1-Rev1-Dance1",
     "Cyclo-BeyondMimic-K1-Rev1-Dance2",
+    "Cyclo-MimicNow-K1-Rev1-001",
     "Cyclo-BlinkMimic-K1-Rev1-001",
     "Cyclo-SuperMimic-GenCoord-K1-Rev1-001",
     "Cyclo-SuperMimic-MaxCoord-K1-Rev1-001",

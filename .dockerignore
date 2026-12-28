@@ -5,6 +5,7 @@
 # Local datasets and runtime artifacts
 datasets/
 logs/
+.mimicnow-data/
 outputs/
 docker/workspace/
 docker/zenoh_cache/
